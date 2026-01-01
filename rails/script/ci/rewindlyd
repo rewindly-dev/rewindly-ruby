@@ -1,0 +1,27 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "fileutils"
+require "json"
+require "time"
+
+binary = ENV.fetch("REWINDLYD_BINARY")
+raise "REWINDLYD_BINARY must be executable" unless File.file?(binary) && File.executable?(binary)
+
+directory = ENV.fetch("REWINDLY_RAILS_ACCEPTANCE_LOG_DIR")
+FileUtils.mkdir_p(directory)
+pid = Process.pid
+record = {
+  pid: pid,
+  process_group: Process.getpgrp,
+  binary: File.realpath(binary),
+  argv: ARGV,
+  started_at: Time.now.utc.iso8601
+}
+File.write(File.join(directory, "daemon-#{pid}.json"), JSON.pretty_generate(record), mode: "wx")
+log = File.open(File.join(directory, "daemon-#{pid}.log"), "wx")
+STDOUT.reopen(log)
+STDERR.reopen(log)
+STDOUT.sync = true
+STDERR.sync = true
+exec binary, *ARGV

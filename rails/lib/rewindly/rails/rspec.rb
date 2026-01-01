@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+require 'rewindly'
+require 'rewindly/rails'
+
+return unless defined?(RSpec)
+
+module Rewindly
+  module Rails
+    # RSpec inclusion filters use OR, and explicit example/line/id selectors
+    # bypass exclusions. Apply the process partition after RSpec's own filters
+    # so those selectors can only narrow it. Filtering here also sees metadata
+    # derived by callbacks registered after this integration was loaded.
+    module RSpecSelection
+      def prune(examples)
+        selected = super
+        configuration = Rewindly::Rails.configuration
+        return selected unless configuration.split_tests?
+
+        @rewindly_native_matches ||= {}.compare_by_identity
+        @rewindly_native_matches[examples] = selected.any?
+
+        selected.select do |example|
+          configuration.include_test?(rewindly: !!example.metadata[:rewindly])
+        end
+      end
+
+      def rewindly_native_matches?(examples)
+        @rewindly_native_matches && @rewindly_native_matches[examples]
+      end
+    end
+
+    # An empty partition is successful when the native filters selected
+    # examples for the other process. Keep genuinely unmatched filters failing.
+    # Wrap the runner because RSpec skips suite hooks during a dry run.
+    module RSpecPartitionRunner
+      def run_specs(example_groups)
+        return super unless Rewindly::Rails.configuration.split_tests?
+        return super unless @configuration.fail_if_no_examples && @world.example_count(example_groups).zero?
+
+        native_matches = @world.filtered_examples.keys.any? do |group|
+          @configuration.filter_manager.rewindly_native_matches?(group.examples)
+        end
+        return super unless native_matches
+
+        original = @configuration.fail_if_no_examples
+        @configuration.fail_if_no_examples = false
+        begin
+          super
+        ensure
+          @configuration.fail_if_no_examples = original
+        end
+      end
+    end
+  end
+end
+
+RSpec::Core::FilterManager.prepend(Rewindly::Rails::RSpecSelection)
+RSpec::Core::Runner.prepend(Rewindly::Rails::RSpecPartitionRunner)
+
+RSpec.configure do |config|
+  rewindly_started = false
+
+  config.prepend_before(:suite) do
+    configuration = Rewindly::Rails.configuration
+    next if configuration.direct_tests? || RSpec.world.example_count.zero?
+
+    if configuration.proxy_tests? && !configuration.enabled?
+      raise Rewindly::Rails::ConfigurationError,
+            'REWINDLY_TEST_MODE=proxy requires Rewindly to be enabled for the test database.'
+    end
+    next unless configuration.enabled?
+
+    Rewindly::Rails.validate_transactional_tests!(:rspec)
+
+    # rspec-rails copies this setting into example groups when they are
+    # defined. Also reject a group override rather than changing it after
+    # fixture support has already been configured.
+    unless configuration.passthrough
+      RSpec.world.example_groups.flat_map(&:descendants).each do |group|
+        next if group.filtered_examples.empty?
+        next unless group.respond_to?(:use_transactional_tests) && group.use_transactional_tests
+
+        raise Rewindly::Rails::ConfigurationError,
+              'use_transactional_tests must be disabled for Rewindly example groups. ' \
+              'Set config.use_transactional_fixtures = Rewindly::Rails.transactional_tests? before defining examples.'
+      end
+    end
+
+    rewindly_started = true
+    Rewindly::Rails.start
+
+    # This process uses the proxy pool for its entire suite.
+    Rewindly::Rails.reconnect_active_record
+  end
+
+  config.append_after(:suite) do
+    next unless rewindly_started
+
+    begin
+      Rewindly::Rails.stop
+    ensure
+      rewindly_started = false
+    end
+  end
+
+  config.around(:each) do |example|
+    if Rewindly::Rails.configuration.enabled? && Rewindly::Rails.session
+      test_started = false
+      begin
+        Rewindly::Rails.start_test(example.full_description)
+        test_started = true
+        example.run
+      ensure
+        Rewindly::Rails.end_test if test_started
+      end
+    else
+      example.run
+    end
+  end
+end

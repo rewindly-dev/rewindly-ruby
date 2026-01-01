@@ -1,0 +1,175 @@
+name: Rails CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  REWINDLY_CORE_REF: ${{ vars.REWINDLY_CORE_REF || '289ed36e5d435752386ce008f37b67e4d54ba4c6' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.3", "3.4"]
+        rails-version: ["7.2", "8.0", "8.1"]
+    defaults:
+      run:
+        working-directory: rails
+    env:
+      RAILS_VERSION: ${{ matrix.rails-version }}
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Resolve the Rails matrix independently of the development lock
+        run: rm -f Gemfile.lock
+
+      - name: Set up Ruby and install/cache matrix dependencies
+        uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: ${{ matrix.ruby-version }}
+          bundler: "4.1.1"
+          working-directory: rails
+          bundler-cache: true
+          cache-version: rails-${{ matrix.rails-version }}
+
+      - name: Verify the resolved Rails version
+        run: bundle exec ruby script/ci/check_dependencies.rb
+
+      - name: Run tests
+        run: bundle exec rake test
+
+  lint:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: rails
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Ruby and install/cache dependencies
+        uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: "3.4"
+          working-directory: rails
+          bundler-cache: true
+
+      - name: Run RuboCop
+        uses: reviewdog/action-rubocop@v2.23.0
+        env:
+          RUBYOPT: "-W2"
+        with:
+          workdir: rails
+          reporter: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'github-pr-review' || 'local' }}
+          filter_mode: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'added' || 'nofilter' }}
+          rubocop_version: gemfile
+          use_bundler: true
+          skip_install: true
+
+  acceptance-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rails
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: rewindly_ci
+          POSTGRES_PASSWORD: rewindly_ci
+          POSTGRES_DB: rewindly_rails_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rewindly_ci -d rewindly_rails_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      RAILS_VERSION: "8.1"
+      REWINDLY_TEST_MODE: all
+      REWINDLY_RAILS_ACCEPTANCE_POSTGRES: "1"
+      REWINDLY_RAILS_ACCEPTANCE_PARALLEL: "1"
+      REWINDLY_RAILS_ACCEPTANCE_SPLIT: "1"
+      REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL: postgresql://rewindly_ci:rewindly_ci@127.0.0.1:5432/rewindly_rails_ci
+      REWINDLY_RAILS_ACCEPTANCE_LOG_DIR: ${{ github.workspace }}/rails/tmp/ci-acceptance
+      REWINDLYD_BINARY: ${{ github.workspace }}/core/target/debug/rewindlyd
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Verify access to the private core repository
+        env:
+          REWINDLY_CORE_TOKEN_CONFIGURED: ${{ secrets.REWINDLY_CORE_TOKEN != '' }}
+        run: |
+          if [ "$REWINDLY_CORE_TOKEN_CONFIGURED" != "true" ]; then
+            echo "::error::Configure REWINDLY_CORE_TOKEN with Contents read access to rewindly-dev/rewindly-core."
+            exit 1
+          fi
+
+      - name: Check out the protocol-compatible daemon source
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: rewindly-dev/rewindly-core
+          ref: ${{ env.REWINDLY_CORE_REF }}
+          token: ${{ secrets.REWINDLY_CORE_TOKEN }}
+          path: core
+          persist-credentials: false
+
+      - name: Resolve acceptance dependencies independently of the development lock
+        run: rm -f Gemfile.lock
+
+      - name: Set up Ruby and install/cache dependencies
+        uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: "3.4"
+          bundler: "4.1.1"
+          working-directory: rails
+          bundler-cache: true
+          cache-version: acceptance-rails-8.1
+
+      - name: Verify the resolved Rails version
+        run: bundle exec ruby script/ci/check_dependencies.rb
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        with:
+          rust-src-dir: core
+          cache-workspaces: core -> target
+          rustflags: ""
+
+      - name: Build rewindlyd from the pinned source
+        working-directory: core
+        run: cargo build --locked --bin rewindlyd
+
+      - name: Run all PostgreSQL acceptance tests without skips
+        run: bundle exec ruby script/ci/acceptance
+
+      - name: Collect PostgreSQL diagnostics
+        if: failure()
+        env:
+          POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          mkdir -p tmp/ci-acceptance
+          docker logs "$POSTGRES_CONTAINER_ID" > tmp/ci-acceptance/postgres.log 2>&1
+
+      - name: Upload acceptance results and daemon logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rails-postgres-acceptance
+          path: rails/tmp/ci-acceptance
+          if-no-files-found: warn
+          retention-days: 7

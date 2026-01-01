@@ -1,0 +1,26 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+gemspec
+
+gem "rewindly", path: ".."
+
+if (rails_version = ENV["RAILS_VERSION"])
+  unless rails_version.match?(/\A\d+\.\d+(?:\.\d+)?\z/)
+    raise ArgumentError, "RAILS_VERSION must be a minor or patch version (for example 7.2 or 8.1.1)"
+  end
+
+  # ~> 8.0 allows 8.1; include the patch component to stay in the matrix minor.
+  rails_version = "#{rails_version}.0" if rails_version.split(".").length == 2
+  gem "activerecord", "~> #{rails_version}"
+  gem "railties", "~> #{rails_version}"
+end
+
+group :development, :test do
+  gem "rake", "~> 13.0"
+  gem "minitest", "~> 5.0"
+  gem "pg", "~> 1.5", require: false
+  gem "rspec", "~> 3.0"
+  gem "rubocop", "~> 1.21"
+end

@@ -1,0 +1,39 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ALLOW_EMPTY_PASSWORD: true
+    healthcheck:
+      interval: 2s
+      retries: 10
+      test: mysqladmin ping -h 127.0.0.1 -uroot -p''
+      timeout: 20s
+    ports:
+      - '3306:3306'
+    volumes:
+      - type: volume
+        source: mysql-data
+        target: /var/lib/mysql
+
+  rails:
+    build:
+      context: .
+      dockerfile: docker/rails/Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    stdin_open: true
+    tty: true
+    volumes:
+      - type: volume
+        source: rails-bundle
+        target: /usr/local/bundle
+      - type: bind
+        source: .
+        target: /app
+
+volumes:
+  mysql-data:
+  rails-bundle:

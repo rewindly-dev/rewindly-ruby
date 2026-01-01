@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
+
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+
+    strategy:
+      matrix:
+        ruby-version: ["3.3", "3.4", "4.0"]
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: ${{ matrix.ruby-version }}
+          bundler-cache: true
+
+      - name: Run tests
+        run: bundle exec rake test
+
+      - name: Prepare coverage report
+        if: matrix.ruby-version == '4.0'
+        # SimpleCov's final report includes files that the tests never loaded.
+        run: |
+          jq -e '{tests: {coverage: .coverage}}' coverage/coverage.json > coverage/octocov.json
+
+      - name: Report coverage
+        if: matrix.ruby-version == '4.0'
+        uses: k1LoW/octocov-action@v1.5.2
+        with:
+          version: v0.83.5
+
+  lint:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Run RuboCop
+        uses: reviewdog/action-rubocop@v2.23.0
+        env:
+          RUBYOPT: "-W2"
+        with:
+          reporter: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'github-pr-review' || 'local' }}
+          filter_mode: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'added' || 'nofilter' }}
+          rubocop_version: gemfile
+          use_bundler: true
+          skip_install: true
