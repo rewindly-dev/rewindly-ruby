@@ -144,7 +144,7 @@ jobs:
         run: bundle exec ruby script/ci/check_dependencies.rb
 
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@v2.0.2
         with:
           rust-src-dir: core
           cache-workspaces: core -> target
