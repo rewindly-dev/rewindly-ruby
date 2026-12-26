@@ -9,9 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  REWINDLY_CORE_REF: ${{ vars.REWINDLY_CORE_REF || '289ed36e5d435752386ce008f37b67e4d54ba4c6' }}
-
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -46,6 +43,41 @@ jobs:
 
       - name: Run tests
         run: bundle exec rake test
+
+  minimum-versions:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rails
+    env:
+      RAILS_VERSION: "7.0"
+      REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      REWINDLY_RAILS_ACCEPTANCE_SPLIT: "1"
+      REWINDLYD_PATH: ${{ github.workspace }}/tmp/rewindlyd
+      RUBYOPT: "-rlogger"
+    services:
+      postgres:
+        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: rm -f Gemfile.lock
+      - uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: "3.1"
+          bundler: "2.6.9"
+          working-directory: rails
+          bundler-cache: true
+      - run: bundle exec ruby script/ci/check_dependencies.rb
+      - run: ruby ../script/core.rb x86_64-linux-gnu "$REWINDLYD_PATH"
+      - name: Exercise the Ruby client and both default Rails hooks
+        run: bundle exec ruby -Itest -Ilib test/acceptance/split_connection_test.rb -n /default_/
 
   lint:
     runs-on: ubuntu-24.04
@@ -84,6 +116,19 @@ jobs:
       run:
         working-directory: rails
     services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: rewindly_ci
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: rewindly_rails_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
       postgres:
         image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
         env:
@@ -98,35 +143,22 @@ jobs:
           --health-timeout=5s
           --health-retries=12
     env:
+      BUNDLE_WITH: mysql
       RAILS_VERSION: "8.1"
       REWINDLY_TEST_MODE: all
       REWINDLY_RAILS_ACCEPTANCE_POSTGRES: "1"
       REWINDLY_RAILS_ACCEPTANCE_PARALLEL: "1"
       REWINDLY_RAILS_ACCEPTANCE_SPLIT: "1"
+      REWINDLY_RAILS_ACCEPTANCE_MYSQL_URL: mysql://root:rewindly_ci@127.0.0.1:3306/rewindly_rails_ci
       REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL: postgresql://rewindly_ci:rewindly_ci@127.0.0.1:5432/rewindly_rails_ci
       REWINDLY_RAILS_ACCEPTANCE_LOG_DIR: ${{ github.workspace }}/rails/tmp/ci-acceptance
-      REWINDLYD_BINARY: ${{ github.workspace }}/core/target/debug/rewindlyd
+      REWINDLYD_BINARY: ${{ github.workspace }}/tmp/rewindlyd
 
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - name: Verify access to the private core repository
-        env:
-          REWINDLY_CORE_TOKEN_CONFIGURED: ${{ secrets.REWINDLY_CORE_TOKEN != '' }}
-        run: |
-          if [ "$REWINDLY_CORE_TOKEN_CONFIGURED" != "true" ]; then
-            echo "::error::Configure REWINDLY_CORE_TOKEN with Contents read access to rewindly-dev/rewindly-core."
-            exit 1
-          fi
-
-      - name: Check out the protocol-compatible daemon source
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: rewindly-dev/rewindly-core
-          ref: ${{ env.REWINDLY_CORE_REF }}
-          token: ${{ secrets.REWINDLY_CORE_TOKEN }}
-          path: core
-          persist-credentials: false
+      - name: Install MySQL client headers
+        run: sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev
 
       - name: Resolve acceptance dependencies independently of the development lock
         run: rm -f Gemfile.lock
@@ -138,31 +170,25 @@ jobs:
           bundler: "4.1.1"
           working-directory: rails
           bundler-cache: true
-          cache-version: acceptance-rails-8.1
+          cache-version: acceptance-rails-8.1-mysql2
 
       - name: Verify the resolved Rails version
         run: bundle exec ruby script/ci/check_dependencies.rb
 
-      - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v2.0.1
-        with:
-          rust-src-dir: core
-          cache-workspaces: core -> target
-          rustflags: ""
+      - name: Install verified rewindlyd
+        run: ruby ../script/core.rb x86_64-linux-gnu "$REWINDLYD_BINARY"
 
-      - name: Build rewindlyd from the pinned source
-        working-directory: core
-        run: cargo build --locked --bin rewindlyd
-
-      - name: Run all PostgreSQL acceptance tests without skips
+      - name: Run all PostgreSQL and MySQL acceptance tests without skips
         run: bundle exec ruby script/ci/acceptance
 
-      - name: Collect PostgreSQL diagnostics
+      - name: Collect database diagnostics
         if: failure()
         env:
+          MYSQL_CONTAINER_ID: ${{ job.services.mysql.id }}
           POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
         run: |
           mkdir -p tmp/ci-acceptance
+          docker logs "$MYSQL_CONTAINER_ID" > tmp/ci-acceptance/mysql.log 2>&1
           docker logs "$POSTGRES_CONTAINER_ID" > tmp/ci-acceptance/postgres.log 2>&1
 
       - name: Upload acceptance results and daemon logs

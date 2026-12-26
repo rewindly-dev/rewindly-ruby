@@ -5,20 +5,51 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   actionlint:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
+      - uses: reviewdog/action-actionlint/dockerless@v1.85.1
+        with:
+          reporter: github-annotations
+          filter_mode: nofilter
+          fail_level: any
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: "4.0"
+      - name: Build generic and platform client gems
+        run: ruby script/build.rb
+      - name: Build Rails gem
+        working-directory: rails
+        run: |
+          gem build rewindly-rails.gemspec
+          mv rewindly-rails-*.gem ../pkg/
+      - name: Check packaged Linux daemon
+        run: |
+          gem install --local --no-document pkg/rewindly-*-x86_64-linux-gnu.gem
+          ruby -rrewindly -e 'exec Rewindly::Daemon.binary_path, "--version"'
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rewindly-gems
+          path: pkg/*.gem
+          if-no-files-found: error
 
   test:
     runs-on: ubuntu-24.04
@@ -39,6 +70,13 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
+
+      - name: Install verified rewindlyd for SQLite
+        if: matrix.ruby-version == '4.0'
+        run: |
+          ruby script/core.rb x86_64-linux-gnu "$RUNNER_TEMP/rewindlyd"
+          echo "REWINDLYD_PATH=$RUNNER_TEMP/rewindlyd" >> "$GITHUB_ENV"
+          echo "REWINDLY_TEST_SQLITE=1" >> "$GITHUB_ENV"
 
       - name: Run tests
         run: bundle exec rake test

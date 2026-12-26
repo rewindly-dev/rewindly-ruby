@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*', 'rails-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    env:
+      GEM_DIR: ${{ startsWith(github.ref_name, 'rails-') && 'rails' || '.' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: '4.0'
+          working-directory: ${{ env.GEM_DIR }}
+          bundler-cache: true
+      - name: Check release tag
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          if [[ "$GEM_DIR" == rails ]]; then
+            expected="rails-v$(ruby -r ./rails/lib/rewindly/rails/version -e 'print Rewindly::Rails::VERSION')"
+          else
+            expected="v$(ruby -r ./lib/rewindly/version -e 'print Rewindly::VERSION')"
+          fi
+          test "$GITHUB_REF_NAME" = "$expected"
+      - run: bundle exec rake test
+        working-directory: ${{ env.GEM_DIR }}
+      - run: bundle exec rubocop
+        working-directory: ${{ env.GEM_DIR }}
+      - name: Build client gems with verified daemons
+        if: env.GEM_DIR == '.'
+        run: ruby script/build.rb "$RUNNER_TEMP/pkg"
+      - name: Build Rails gem
+        if: env.GEM_DIR == 'rails'
+        working-directory: rails
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkg"
+          gem build rewindly-rails.gemspec
+          mv rewindly-rails-*.gem "$RUNNER_TEMP/pkg/"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gem
+          path: ${{ runner.temp }}/pkg/*.gem
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: github.repository == 'rewindly-dev/rewindly-ruby' && github.event.repository.private == false
+    environment: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: ruby/setup-ruby@v1.348.0
+        with:
+          ruby-version: '4.0'
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: gem
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
+      - name: Publish missing platforms
+        shell: ruby {0}
+        run: |
+          require "digest"
+          require "json"
+          require "net/http"
+          require "rubygems/package"
+
+          packages = Dir["*.gem"].sort
+          abort "No packages to publish" if packages.empty?
+          packages.each do |path|
+            spec = Gem::Package.new(path).spec
+            response = Net::HTTP.get_response(URI("https://rubygems.org/api/v1/versions/#{spec.name}.json"))
+            versions = case response
+                       when Net::HTTPOK then JSON.parse(response.body)
+                       when Net::HTTPNotFound then []
+                       else abort "RubyGems lookup failed for #{spec.name} (#{response.code})"
+                       end
+            existing = versions.find do |entry|
+              entry.fetch("number") == spec.version.to_s && entry.fetch("platform") == spec.platform.to_s
+            end
+            if existing
+              abort "Published checksum differs for #{path}" unless existing.fetch("sha") == Digest::SHA256.file(path).hexdigest
+              puts "Already published #{path}"
+              next
+            end
+            system("gem", "push", path, "--host", "https://rubygems.org", exception: true)
+          end
