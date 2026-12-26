@@ -2,8 +2,9 @@
 
 require_relative "test_helper"
 require "minitest/mock"
+require "active_record/fixtures"
 
-class FixtureLifecycleTest < Minitest::Test
+module FixtureTestSupport
   FixtureSet = Struct.new(:table_rows)
   RecordingConnection = Struct.new(:adapter_name, :executions) do
     def disable_referential_integrity
@@ -13,11 +14,11 @@ class FixtureLifecycleTest < Minitest::Test
     def columns(_table) = []
 
     def quote_table_name(name)
-      %Q{"#{name}"}
+      %("#{name}")
     end
 
     def quote_column_name(name)
-      %Q{"#{name}"}
+      %("#{name}")
     end
 
     def quote(value)
@@ -37,11 +38,11 @@ class FixtureLifecycleTest < Minitest::Test
     def columns(_table) = []
 
     def quote_table_name(name)
-      %Q{"#{name}"}
+      %("#{name}")
     end
 
     def quote_column_name(name)
-      %Q{"#{name}"}
+      %("#{name}")
     end
 
     def quote(value)
@@ -70,6 +71,28 @@ class FixtureLifecycleTest < Minitest::Test
     Rewindly::Rails::FixtureLifecycle.reset!
     Rewindly::Rails.instance_variable_set(:@configuration, nil)
     Rewindly::Rails.instance_variable_set(:@session, nil)
+  end
+end
+
+class FixtureLifecycleTest < Minitest::Test
+  include FixtureTestSupport
+
+  def test_discovery_keeps_join_tables_and_configured_baselines
+    @configuration.except_tables = { "seeds" => { cached: true }, "audit" => { cached: false } }
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    set = loaded_join_tables(lifecycle)
+    lifecycle.stub(:capture_baseline!, nil) do
+      lifecycle.defer_table_discovery!
+      Rewindly::Rails.stub(:setup_completed, lambda { |except_tables:|
+        assert_equal %w[accounts_profiles profiles], except_tables.keys
+        raise Rewindly::SessionError, "setup failed"
+      }) do
+        assert_raises(Rewindly::SessionError) { lifecycle.fixture_loaded!("profiles" => set) }
+      end
+    end
+    refute lifecycle.loaded?
+    assert_equal %w[accounts_profiles profiles seeds], lifecycle.baseline_tables
+    refute @configuration.except_tables.key?("profiles")
   end
 
   def test_fixture_tables_are_added_to_pk_cached_exceptions
@@ -121,6 +144,7 @@ class FixtureLifecycleTest < Minitest::Test
     )
     lifecycle.instance_variable_set(:@restore_all_dependents, true)
 
+    lifecycle.instance_variable_set(:@table_aliases, { "public.accounts" => "accounts" })
     tables = lifecycle.send(:restoration_tables, ["public.accounts"])
 
     assert_equal %w[accounts profiles settings], tables
@@ -139,9 +163,22 @@ class FixtureLifecycleTest < Minitest::Test
     )
     lifecycle.instance_variable_set(:@restore_all_dependents, false)
 
+    lifecycle.instance_variable_set(:@table_aliases, { "public.accounts" => "accounts" })
     tables = lifecycle.send(:restoration_tables, ["public.accounts"])
 
     assert_equal ["accounts"], tables
+  end
+
+  def test_captures_each_fk_catalog_once_and_retains_both_graphs
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.instance_variable_set(:@fixture_tables, %w[accounts profiles])
+    calls = []
+    connection = catalog_connection(calls)
+    all, mutating = lifecycle.send(:build_dependency_graphs, connection)
+
+    assert_equal %w[accounts profiles], calls
+    assert_equal({ "accounts" => ["profiles"], "groups" => ["profiles"] }, all)
+    assert_equal({ "groups" => ["profiles"] }, mutating)
   end
 
   def test_restore_tables_uses_end_test_response
@@ -164,169 +201,6 @@ class FixtureLifecycleTest < Minitest::Test
     refute Rewindly::Rails::FixtureLifecycle.instance_variable_get(:@restore_all_dependents)
   end
 
-  def test_mysql_restore_orders_parents_first_and_retries_only_the_fk_failure
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-    lifecycle.instance_variable_set(:@fixture_tables, %w[profiles accounts])
-    lifecycle.instance_variable_set(:@dependent_tables, { "accounts" => ["profiles"] })
-    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
-    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"], "profiles" => ["id"] })
-    lifecycle.instance_variable_set(:@baseline_rows, {
-      "accounts" => fixture_result([{ "id" => 1, "name" => "Account" }]),
-      "profiles" => fixture_result([{ "id" => 2, "account_id" => 1 }])
-    })
-    connection = RecordingConnection.new("Mysql2", [])
-    events = []
-    disabled = false
-    execute = lambda do |sql, _name|
-      table = sql[/INSERT INTO "(\w+)"/, 1]
-      events << table
-      raise ActiveRecord::InvalidForeignKey, "missing parent" if table == "profiles" && !disabled
-    end
-    without_checks = lambda do |&block|
-      events << :disable_checks
-      disabled = true
-      block.call
-    end
-    ActiveRecord::Base.stub(:connection, connection) do
-      connection.stub(:execute, execute) do
-        connection.stub(:disable_referential_integrity, without_checks) do
-          lifecycle.restore!(%w[profiles accounts])
-        end
-      end
-    end
-
-    assert_equal ["accounts", "profiles", :disable_checks, "profiles"], events
-  end
-
-  def test_captures_each_fk_catalog_once_and_retains_both_graphs
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-    lifecycle.instance_variable_set(:@fixture_tables, %w[accounts profiles])
-    foreign_key = Struct.new(:to_table, :options)
-    calls = []
-    connection = Object.new
-    connection.define_singleton_method(:foreign_keys) do |table|
-      calls << table
-      table == "profiles" ? [foreign_key.new("accounts", {}),
-        foreign_key.new("groups", { on_delete: :cascade })] : []
-    end
-
-    all, mutating = lifecycle.send(:build_dependency_graphs, connection)
-
-    assert_equal %w[accounts profiles], calls
-    assert_equal({ "accounts" => ["profiles"], "groups" => ["profiles"] }, all)
-    assert_equal({ "groups" => ["profiles"] }, mutating)
-  end
-
-  def test_postgres_restore_batches_upserts_in_referential_order_without_disabling_triggers
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-    lifecycle.instance_variable_set(:@fixture_tables, %w[profiles accounts])
-    lifecycle.instance_variable_set(:@dependent_tables, { "accounts" => ["profiles"] })
-    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
-    lifecycle.instance_variable_set(:@restore_all_dependents, false)
-    lifecycle.instance_variable_set(
-      :@baseline_rows,
-      {
-        "accounts" => fixture_result([{ "id" => 1, "name" => "Account" }]),
-        "profiles" => fixture_result([{ "id" => 2, "name" => "Profile" }])
-      }
-    )
-    lifecycle.instance_variable_set(
-      :@primary_keys,
-      { "accounts" => ["id"], "profiles" => ["id"] }
-    )
-    connection = RecordingConnection.new("PostgreSQL", [])
-
-    ActiveRecord::Base.stub(:connection, connection) do
-      lifecycle.restore!(%w[accounts profiles])
-    end
-
-    assert_equal 1, connection.executions.size
-    sql, name = connection.executions.first
-    assert_equal "Rewindly fixture restore", name
-    assert_includes sql, 'INSERT INTO "accounts"'
-    assert_includes sql, ";\nINSERT INTO \"profiles\""
-    refute_includes sql, "TRIGGER ALL"
-    assert_operator sql.index('INSERT INTO "accounts"'), :<, sql.index('INSERT INTO "profiles"')
-  end
-
-  def test_postgres_restore_uses_scoped_trigger_batch_for_cyclic_dependencies
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-    lifecycle.instance_variable_set(:@fixture_tables, %w[accounts profiles])
-    lifecycle.instance_variable_set(
-      :@dependent_tables,
-      { "accounts" => ["profiles"], "profiles" => ["accounts"] }
-    )
-    lifecycle.instance_variable_set(:@restore_all_dependents, true)
-    lifecycle.instance_variable_set(
-      :@baseline_rows,
-      {
-        "accounts" => fixture_result([{ "id" => 1, "profile_id" => 2 }]),
-        "profiles" => fixture_result([{ "id" => 2, "account_id" => 1 }])
-      }
-    )
-    lifecycle.instance_variable_set(
-      :@primary_keys,
-      { "accounts" => ["id"], "profiles" => ["id"] }
-    )
-    connection = RecordingConnection.new("PostgreSQL", [])
-
-    ActiveRecord::Base.stub(:connection, connection) do
-      lifecycle.restore!(["accounts"])
-    end
-
-    assert_equal 1, connection.executions.size
-    sql, = connection.executions.first
-    assert_includes sql, 'ALTER TABLE "accounts" DISABLE TRIGGER ALL'
-    assert_includes sql, 'ALTER TABLE "profiles" DISABLE TRIGGER ALL'
-    assert_includes sql, 'ALTER TABLE "accounts" ENABLE TRIGGER ALL'
-    assert_includes sql, 'ALTER TABLE "profiles" ENABLE TRIGGER ALL'
-
-    assert_operator sql.index('DISABLE TRIGGER ALL'), :<, sql.index('INSERT INTO')
-    assert_operator sql.rindex('INSERT INTO'), :<, sql.index('ENABLE TRIGGER ALL')
-  end
-
-  def test_restore_preserves_whitespace_in_baseline_values
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-    lifecycle.instance_variable_set(:@fixture_tables, ["accounts"])
-    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
-    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"] })
-    name = "  First  line\n    Second line  "
-    lifecycle.instance_variable_set(:@baseline_rows, { "accounts" => fixture_result([{ "id" => 1, "name" => name }]) })
-
-    ["PostgreSQL", "Mysql2"].each do |adapter|
-      connection = RecordingConnection.new(adapter, [])
-      ActiveRecord::Base.stub(:connection, connection) do
-        lifecycle.restore!(["accounts"])
-      end
-
-      sql, = connection.executions.fetch(0)
-      assert_includes sql, "VALUES (1, '#{name}')"
-    end
-  end
-
-  def test_restore_reuses_generated_baseline_upsert_sql
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-    lifecycle.instance_variable_set(:@fixture_tables, ["accounts"])
-    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
-    lifecycle.instance_variable_set(:@restore_all_dependents, false)
-    lifecycle.instance_variable_set(
-      :@baseline_rows,
-      { "accounts" => fixture_result([{ "id" => 1, "name" => "Account" }]) }
-    )
-    lifecycle.instance_variable_set(:@baseline_upsert_sql, {})
-    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"] })
-    connection = CountingQuoteConnection.new("PostgreSQL", [], 0)
-
-    ActiveRecord::Base.stub(:connection, connection) do
-      lifecycle.restore!(["accounts"])
-      lifecycle.restore!(["accounts"])
-    end
-
-    assert_equal 2, connection.executions.size
-    assert_equal 2, connection.quote_calls
-    assert_equal connection.executions[0][0], connection.executions[1][0]
-  end
-
   def test_fixture_hook_starts_tracking_after_initial_fixture_baseline
     events = []
     test_class = fixture_test_class(events)
@@ -347,6 +221,30 @@ class FixtureLifecycleTest < Minitest::Test
 
   private
 
+  def loaded_join_tables(lifecycle)
+    set = FixtureSet.new({ "profiles" => [], "accounts_profiles" => [] })
+    set.extend(lifecycle::LoadedTableNames)
+    set.table_rows
+    set.table_rows = {}
+    set
+  end
+
+  def catalog_connection(calls)
+    foreign_key = Struct.new(:to_table, :options)
+    connection = Object.new
+    connection.define_singleton_method(:foreign_keys) do |table|
+      calls << table
+      if table == "profiles"
+        [foreign_key.new("accounts", {}),
+         foreign_key.new("groups", { on_delete: :cascade })]
+      else
+        []
+      end
+    end
+
+    connection
+  end
+
   def fixture_test_class(events)
     base = Class.new do
       define_method(:initialize) { @events = events }
@@ -363,5 +261,171 @@ class FixtureLifecycleTest < Minitest::Test
     Class.new(base) do
       prepend Rewindly::Rails::FixtureLifecycle::TestFixtures
     end
+  end
+end
+
+class FixtureRestoreTest < Minitest::Test
+  include FixtureTestSupport
+
+  def test_mysql_restore_orders_parents_first_and_retries_only_the_fk_failure
+    lifecycle = mysql_baseline
+    connection = RecordingConnection.new("Mysql2", [])
+    events = []
+    ActiveRecord::Base.stub(:connection, connection) do
+      with_missing_parent(connection, events) { lifecycle.restore!(%w[profiles accounts]) }
+    end
+
+    assert_equal ["accounts", "profiles", :disable_checks, "profiles"], events
+  end
+
+  def test_postgres_restore_batches_upserts_in_referential_order_without_disabling_triggers
+    lifecycle = postgres_baseline
+    connection = RecordingConnection.new("PostgreSQL", [])
+
+    ActiveRecord::Base.stub(:connection, connection) do
+      lifecycle.restore!(%w[accounts profiles])
+    end
+
+    assert_equal 1, connection.executions.size
+    sql, name = connection.executions.first
+    assert_equal "Rewindly fixture restore", name
+    assert_includes sql, 'INSERT INTO "accounts"'
+    assert_includes sql, ";\nINSERT INTO \"profiles\""
+    refute_includes sql, "TRIGGER ALL"
+    assert_operator sql.index('INSERT INTO "accounts"'), :<, sql.index('INSERT INTO "profiles"')
+  end
+
+  def test_postgres_restore_uses_scoped_trigger_batch_for_cyclic_dependencies
+    lifecycle = cyclic_baseline
+    connection = RecordingConnection.new("PostgreSQL", [])
+
+    ActiveRecord::Base.stub(:connection, connection) do
+      lifecycle.restore!(["accounts"])
+    end
+
+    assert_equal 1, connection.executions.size
+    sql, = connection.executions.first
+    assert_includes sql, 'ALTER TABLE "accounts" DISABLE TRIGGER ALL'
+    assert_includes sql, 'ALTER TABLE "profiles" DISABLE TRIGGER ALL'
+    assert_includes sql, 'ALTER TABLE "accounts" ENABLE TRIGGER ALL'
+    assert_includes sql, 'ALTER TABLE "profiles" ENABLE TRIGGER ALL'
+
+    assert_operator sql.index("DISABLE TRIGGER ALL"), :<, sql.index("INSERT INTO")
+    assert_operator sql.rindex("INSERT INTO"), :<, sql.index("ENABLE TRIGGER ALL")
+  end
+
+  def test_restore_preserves_whitespace_in_baseline_values
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.instance_variable_set(:@fixture_tables, ["accounts"])
+    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
+    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"] })
+    name = "  First  line\n    Second line  "
+    lifecycle.instance_variable_set(:@baseline_rows, { "accounts" => fixture_result([{ "id" => 1, "name" => name }]) })
+
+    %w[PostgreSQL Mysql2].each do |adapter|
+      connection = RecordingConnection.new(adapter, [])
+      ActiveRecord::Base.stub(:connection, connection) do
+        lifecycle.restore!(["accounts"])
+      end
+
+      sql, = connection.executions.fetch(0)
+      assert_includes sql, "VALUES (1, '#{name}')"
+    end
+  end
+
+  def test_restore_reuses_generated_baseline_upsert_sql
+    lifecycle = cached_baseline
+    connection = CountingQuoteConnection.new("PostgreSQL", [], 0)
+
+    ActiveRecord::Base.stub(:connection, connection) do
+      lifecycle.restore!(["accounts"])
+      lifecycle.restore!(["accounts"])
+    end
+
+    assert_equal 2, connection.executions.size
+    assert_equal 2, connection.quote_calls
+    assert_equal connection.executions[0][0], connection.executions[1][0]
+  end
+
+  private
+
+  def with_missing_parent(connection, events, &block)
+    disabled = false
+    execute = lambda do |sql, _name|
+      table = sql[/INSERT INTO "(\w+)"/, 1]
+      events << table
+      raise ActiveRecord::InvalidForeignKey, "missing parent" if table == "profiles" && !disabled
+    end
+    without_checks = lambda do |&block|
+      events << :disable_checks
+      disabled = true
+      block.call
+    end
+    connection.stub(:execute, execute) do
+      connection.stub(:disable_referential_integrity, without_checks, &block)
+    end
+  end
+
+  def mysql_baseline
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.instance_variable_set(:@fixture_tables, %w[profiles accounts])
+    lifecycle.instance_variable_set(:@dependent_tables, { "accounts" => ["profiles"] })
+    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
+    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"], "profiles" => ["id"] })
+    lifecycle.instance_variable_set(:@baseline_rows, {
+                                      "accounts" => fixture_result([{ "id" => 1, "name" => "Account" }]),
+                                      "profiles" => fixture_result([{ "id" => 2, "account_id" => 1 }])
+                                    })
+    lifecycle
+  end
+
+  def postgres_baseline
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.instance_variable_set(:@fixture_tables, %w[profiles accounts])
+    lifecycle.instance_variable_set(:@dependent_tables, { "accounts" => ["profiles"] })
+    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
+    lifecycle.instance_variable_set(:@restore_all_dependents, false)
+    lifecycle.instance_variable_set(
+      :@baseline_rows,
+      {
+        "accounts" => fixture_result([{ "id" => 1, "name" => "Account" }]),
+        "profiles" => fixture_result([{ "id" => 2, "name" => "Profile" }])
+      }
+    )
+    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"], "profiles" => ["id"] })
+    lifecycle
+  end
+
+  def cyclic_baseline
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.instance_variable_set(:@fixture_tables, %w[accounts profiles])
+    lifecycle.instance_variable_set(
+      :@dependent_tables,
+      { "accounts" => ["profiles"], "profiles" => ["accounts"] }
+    )
+    lifecycle.instance_variable_set(:@restore_all_dependents, true)
+    lifecycle.instance_variable_set(
+      :@baseline_rows,
+      {
+        "accounts" => fixture_result([{ "id" => 1, "profile_id" => 2 }]),
+        "profiles" => fixture_result([{ "id" => 2, "account_id" => 1 }])
+      }
+    )
+    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"], "profiles" => ["id"] })
+    lifecycle
+  end
+
+  def cached_baseline
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.instance_variable_set(:@fixture_tables, ["accounts"])
+    lifecycle.instance_variable_set(:@mutating_dependent_tables, {})
+    lifecycle.instance_variable_set(:@restore_all_dependents, false)
+    lifecycle.instance_variable_set(
+      :@baseline_rows,
+      { "accounts" => fixture_result([{ "id" => 1, "name" => "Account" }]) }
+    )
+    lifecycle.instance_variable_set(:@baseline_upsert_sql, {})
+    lifecycle.instance_variable_set(:@primary_keys, { "accounts" => ["id"] })
+    lifecycle
   end
 end

@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "active_record/fixtures"
+require "tmpdir"
+require "minitest/mock"
 require "support/ci_acceptance"
 
 # Exercises only the responsibility owned by the Rails data adapter: capturing
@@ -30,6 +33,22 @@ class PostgreSQLFixtureRestoreAcceptanceTest < Minitest::Test
     @connection.execute("DROP SCHEMA IF EXISTS #{@connection.quote_table_name(@schema)} CASCADE")
     ActiveRecord::Base.connection_pool.disconnect!
     ActiveRecord::Base.establish_connection(@previous_configuration) if @previous_configuration
+  end
+
+  def test_discovers_inserted_tables_without_repeating_erb
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    lifecycle.reset!
+    lifecycle.defer_table_discovery!
+    @connection.execute("CREATE TABLE discovery_items (id integer PRIMARY KEY)")
+    ActiveRecord::FixtureSet.reset_cache
+    Dir.mktmpdir do |dir|
+      counter = write_discovery_fixture(dir)
+      sent = load_discovery_fixture(lifecycle, dir)
+      assert_equal({ "discovery_items" => { cached: true } }, sent[:except_tables])
+      assert_equal "x", File.read(counter)
+    end
+  ensure
+    ActiveRecord::FixtureSet.reset_cache
   end
 
   def test_restores_updated_typed_baseline_values
@@ -84,6 +103,25 @@ class PostgreSQLFixtureRestoreAcceptanceTest < Minitest::Test
 
   private
 
+  def load_discovery_fixture(lifecycle, dir)
+    sets = ActiveRecord::FixtureSet.create_fixtures(dir, ["discovery_items"]).index_by(&:name)
+    sent = nil
+    Rewindly::Rails.stub(:setup_completed, ->(**options) { sent = options }) do
+      lifecycle.fixture_loaded!(sets)
+    end
+    sent
+  end
+
+  def write_discovery_fixture(dir)
+    counter = File.join(dir, "calls")
+    File.write(File.join(dir, "discovery_items.yml"), <<~YAML)
+      <% File.open(#{counter.inspect}, "a") { |file| file.write("x") } %>
+      item:
+        id: 1
+    YAML
+    counter
+  end
+
   def acceptance_enabled?
     ENV["REWINDLY_RAILS_ACCEPTANCE_POSTGRES"] == "1"
   end
@@ -110,6 +148,7 @@ class PostgreSQLFixtureRestoreAcceptanceTest < Minitest::Test
       CREATE TABLE rewindly_acceptance_accounts (
         id BIGINT PRIMARY KEY,
         name TEXT NOT NULL,
+        name_length INTEGER GENERATED ALWAYS AS (length(name)) STORED,
         preferences JSONB NOT NULL,
         raw_preferences JSON NOT NULL,
         document XML NOT NULL,
