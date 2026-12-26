@@ -4,6 +4,7 @@ AllCops:
   Exclude:
     # Bundler regenerates this binstub.
     - "example/rewinderly/bin/bundle"
+    - "vendor/bundle/**/*"
 
 # Match Rails generators and the surrounding adapter code.
 Style/StringLiterals:
