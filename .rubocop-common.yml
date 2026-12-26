@@ -1,0 +1,42 @@
+AllCops:
+  TargetRubyVersion: 3.1
+  NewCops: enable
+  SuggestExtensions: false
+
+Style/Documentation:
+  Enabled: false
+
+# Count a literal as one expression, regardless of its formatting.
+Metrics/ModuleLength:
+  CountAsOne: &literals [heredoc, array, hash]
+
+Metrics/MethodLength:
+  CountAsOne: *literals
+  Max: 15
+
+Metrics/ClassLength:
+  CountAsOne: *literals
+  Max: 150
+
+Metrics/AbcSize:
+  Exclude:
+    - "test/**/*"
+
+Metrics/CyclomaticComplexity:
+  Max: 10
+
+Metrics/PerceivedComplexity:
+  Max: 10
+
+Metrics/BlockLength:
+  Exclude:
+    - "test/**/*"
+    - "*.gemspec"
+
+Layout/LineLength:
+  Exclude:
+    - "*.gemspec"
+
+# Named options do not require callers to remember argument order.
+Metrics/ParameterLists:
+  CountKeywordArgs: false

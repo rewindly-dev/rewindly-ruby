@@ -1,1 +1,24 @@
---- {}
+inherit_from: ../.rubocop-common.yml
+
+AllCops:
+  Exclude:
+    # Bundler regenerates this binstub.
+    - "example/rewinderly/bin/bundle"
+
+# Match Rails generators and the surrounding adapter code.
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+# These paths are resolved relative to the file defining them.
+Metrics/AbcSize:
+  Exclude:
+    - "test/**/*"
+
+Layout/LineLength:
+  Exclude:
+    - "*.gemspec"
+
+Metrics/BlockLength:
+  Exclude:
+    - "test/**/*"
+    - "*.gemspec"
