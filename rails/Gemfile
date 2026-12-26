@@ -6,7 +6,7 @@ gemspec
 
 gem "rewindly", path: ".."
 
-if (rails_version = ENV["RAILS_VERSION"])
+if (rails_version = ENV.fetch("RAILS_VERSION", nil))
   unless rails_version.match?(/\A\d+\.\d+(?:\.\d+)?\z/)
     raise ArgumentError, "RAILS_VERSION must be a minor or patch version (for example 7.2 or 8.1.1)"
   end
@@ -18,9 +18,15 @@ if (rails_version = ENV["RAILS_VERSION"])
 end
 
 group :development, :test do
-  gem "rake", "~> 13.0"
   gem "minitest", "~> 5.0"
   gem "pg", "~> 1.5", require: false
+  gem "rake", "~> 13.0"
   gem "rspec", "~> 3.0"
+  gem "rspec-rails", ">= 6", require: false
   gem "rubocop", "~> 1.21"
+  gem "trilogy", "~> 2.9", require: false
+end
+
+group :mysql, optional: true do
+  gem "mysql2", "~> 0.5", require: false
 end

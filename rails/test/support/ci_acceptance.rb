@@ -44,9 +44,10 @@ module RewindlyCI
 
       Minitest.extensions << "rewindly_ci_acceptance"
       Minitest.define_singleton_method(:plugin_rewindly_ci_acceptance_init) do |options|
-        expected_tests = Minitest::Runnable.runnables.select do |test_class|
+        suites = Minitest::Runnable.runnables.select do |test_class|
           test_class.name&.end_with?("AcceptanceTest")
-        end.sum { |test_class| test_class.runnable_methods.length }
+        end
+        expected_tests = suites.sum { |test_class| test_class.runnable_methods.length }
         directory = ENV.fetch("REWINDLY_RAILS_ACCEPTANCE_LOG_DIR")
         reporter << RewindlyCI::AcceptanceGuard::Reporter.new(
           options[:io], options,

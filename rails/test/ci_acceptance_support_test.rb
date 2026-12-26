@@ -38,6 +38,8 @@ class CIAcceptanceSupportTest < Minitest::Test
     [
       ["REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL", nil, "explicit PostgreSQL"],
       ["REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL", "postgresql://test:test@127.0.0.1", "explicit PostgreSQL"],
+      ["REWINDLY_RAILS_ACCEPTANCE_MYSQL_URL", nil, "explicit MySQL"],
+      ["REWINDLY_RAILS_ACCEPTANCE_MYSQL_URL", "mysql://localhost/", "explicit MySQL"],
       ["REWINDLYD_BINARY", File.join(@directory, "missing"), "executable source-built"]
     ].each do |key, value, message|
       @error.truncate(0)
@@ -91,7 +93,7 @@ class CIAcceptanceSupportTest < Minitest::Test
       warn "daemon stderr"
     RUBY
     _stdout, _stderr, status = Open3.capture3(valid_environment.merge("REWINDLYD_BINARY" => binary),
-      RbConfig.ruby, SHIM, "--http-addr", "127.0.0.1:19000")
+                                              RbConfig.ruby, SHIM, "--http-addr", "127.0.0.1:19000")
 
     assert status.success?
     record = JSON.parse(File.read(Dir[File.join(@directory, "daemon-*.json")].fetch(0)))
@@ -131,15 +133,11 @@ class CIAcceptanceSupportTest < Minitest::Test
 
   def test_reporter_fails_skips_empty_runs_and_partial_runs
     [[4, 4, true], [4, 3, false], [0, 0, false], [4, 4, false]].each_with_index do |(expected, count, passed), index|
-      reporter = RewindlyCI::AcceptanceGuard::Reporter.new(@output, {}, expected_tests: expected,
-        summary_path: File.join(@directory, "summary-#{index}.json"))
+      reporter = RewindlyCI::AcceptanceGuard::Reporter.new(
+        @output, {}, expected_tests: expected, summary_path: File.join(@directory, "summary-#{index}.json")
+      )
       reporter.start
-      count.times do |number|
-        result = Minitest::Test.new("test_#{number}")
-        result.assertions = 1
-        result.failures << Minitest::Skip.new("missing opt-in") if index == 3 && number.zero?
-        reporter.record(Minitest::Result.from(result))
-      end
+      record_results(reporter, count, skip_first: index == 3)
       reporter.report
 
       assert_equal passed, reporter.passed?
@@ -161,7 +159,7 @@ class CIAcceptanceSupportTest < Minitest::Test
       end
     RUBY
     output, status = Open3.capture2e(valid_environment.merge("REWINDLY_RAILS_ACCEPTANCE_STRICT" => "1"),
-      RbConfig.ruby, "-e", code)
+                                     RbConfig.ruby, "-e", code)
 
     refute status.success?, output
     summary = JSON.parse(File.read(File.join(@directory, "summary.json")))
@@ -172,11 +170,21 @@ class CIAcceptanceSupportTest < Minitest::Test
 
   private
 
+  def record_results(reporter, count, skip_first:)
+    count.times do |number|
+      result = Minitest::Test.new("test_#{number}")
+      result.assertions = 1
+      result.failures << Minitest::Skip.new("missing opt-in") if skip_first && number.zero?
+      reporter.record(Minitest::Result.from(result))
+    end
+  end
+
   def valid_environment
     ENV.to_h.merge(
       "REWINDLY_RAILS_ACCEPTANCE_POSTGRES" => "1",
       "REWINDLY_RAILS_ACCEPTANCE_PARALLEL" => "1",
       "REWINDLY_RAILS_ACCEPTANCE_SPLIT" => "1",
+      "REWINDLY_RAILS_ACCEPTANCE_MYSQL_URL" => "mysql://test:test@127.0.0.1:3306/rewindly_ci_test",
       "REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL" => "postgresql://test:test@127.0.0.1:5432/rewindly_ci_test",
       "REWINDLYD_BINARY" => RbConfig.ruby,
       "REWINDLY_RAILS_ACCEPTANCE_LOG_DIR" => @directory,
@@ -188,7 +196,7 @@ class CIAcceptanceSupportTest < Minitest::Test
     # Synthetic children only need the standard library; keep Bundler boot
     # overhead out of their deliberately short timeout and daemon tests.
     RewindlyCI::AcceptanceRunner.new(env: env.merge("RUBYOPT" => nil), command: [RbConfig.ruby, "-e", code],
-      output: @output, error: @error, cleanup_timeout: 0.3)
+                                     output: @output, error: @error, cleanup_timeout: 0.3)
   end
 
   def fake_binary(code)
@@ -205,16 +213,16 @@ class CIAcceptanceSupportTest < Minitest::Test
       sleep 30
     RUBY
     build_runner(env: valid_environment.merge("REWINDLYD_BINARY" => binary,
-      "REWINDLY_RAILS_ACCEPTANCE_TIMEOUT" => timeout), code: <<~RUBY)
-      Process.spawn(ENV.fetch("REWINDLYD_PATH"))
-      directory = ENV.fetch("REWINDLY_RAILS_ACCEPTANCE_LOG_DIR")
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-      until Dir[File.join(directory, "daemon-*.log")].any? { |path| File.read(path).include?("daemon ready") }
-        raise "daemon did not start" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-        sleep 0.01
-      end
-      #{ending}
-    RUBY
+                                              "REWINDLY_RAILS_ACCEPTANCE_TIMEOUT" => timeout), code: <<~RUBY)
+                                                Process.spawn(ENV.fetch("REWINDLYD_PATH"))
+                                                directory = ENV.fetch("REWINDLY_RAILS_ACCEPTANCE_LOG_DIR")
+                                                deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+                                                until Dir[File.join(directory, "daemon-*.log")].any? { |path| File.read(path).include?("daemon ready") }
+                                                  raise "daemon did not start" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+                                                  sleep 0.01
+                                                end
+                                                #{ending}
+                                              RUBY
   end
 
   def assert_daemon_terminated(runner)

@@ -18,6 +18,56 @@ module RewindlyCI
 
     attr_reader :run_directory
 
+    module ConfigurationChecks
+      private
+
+      def validate_configuration!
+        missing = OPT_INS.reject { |key| @env[key] == "1" }
+        raise ConfigurationError, "Set #{missing.join(', ')}=1 to run all acceptance tests" unless missing.empty?
+
+        validate_postgres_url!
+        validate_mysql_url!
+        resolve_binary!
+        @timeout = Float(@env.fetch("REWINDLY_RAILS_ACCEPTANCE_TIMEOUT", "180"))
+        unless @timeout.positive? && @timeout.finite?
+          raise ConfigurationError,
+                "REWINDLY_RAILS_ACCEPTANCE_TIMEOUT must be positive"
+        end
+      rescue URI::InvalidURIError
+        raise ConfigurationError, "Acceptance database URL is invalid"
+      rescue ArgumentError
+        raise ConfigurationError, "REWINDLY_RAILS_ACCEPTANCE_TIMEOUT must be a positive number"
+      end
+
+      def validate_postgres_url!
+        database_url = @env["REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL"]
+        uri = URI.parse(database_url.to_s)
+        unless %w[postgres postgresql].include?(uri.scheme) && uri.host &&
+               uri.path && !uri.path.empty? && uri.path != "/"
+          raise ConfigurationError,
+                "Set REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL to an explicit PostgreSQL test database URL"
+        end
+      end
+
+      def validate_mysql_url!
+        mysql = URI.parse(@env["REWINDLY_RAILS_ACCEPTANCE_MYSQL_URL"].to_s)
+        return if mysql.scheme == "mysql" && mysql.host && !mysql.path.to_s.delete_prefix("/").empty?
+
+        raise ConfigurationError, "Set REWINDLY_RAILS_ACCEPTANCE_MYSQL_URL to an explicit MySQL test database URL"
+      end
+
+      def resolve_binary!
+        @binary = @env["REWINDLYD_BINARY"]
+        unless @binary && File.file?(@binary) && File.executable?(@binary)
+          raise ConfigurationError, "Set REWINDLYD_BINARY to an executable source-built rewindlyd"
+        end
+
+        @binary = File.realpath(@binary)
+      end
+    end
+    private_constant :ConfigurationChecks
+    include ConfigurationChecks
+
     def initialize(env: ENV, command: DEFAULT_COMMAND, output: $stdout, error: $stderr, cleanup_timeout: 5)
       @env = env.to_h
       @command = command
@@ -31,20 +81,15 @@ module RewindlyCI
       prepare_artifacts
       install_signal_handlers
       start_child
-      status = wait_for_child
-      code = status.exitstatus || 128 + status.termsig
-      code.zero? ? validate_summary : code
-    rescue ConfigurationError, ExecutionError => error
-      @error.puts(error.message)
-      error.is_a?(TimeoutError) ? 124 : 1
-    rescue InterruptError => error
-      @error.puts(error.message)
-      error.signal == "INT" ? 130 : 143
+      child_result(wait_for_child)
+    rescue ConfigurationError, ExecutionError => e
+      @error.puts(e.message)
+      e.is_a?(TimeoutError) ? 124 : 1
+    rescue InterruptError => e
+      @error.puts(e.message)
+      e.signal == "INT" ? 130 : 143
     ensure
-      cleanup_process_group
-      close_output
-      restore_signal_handlers
-      @output.puts("Acceptance artifacts: #{@run_directory}") if @run_directory
+      finish_run
     end
 
     class ConfigurationError < StandardError; end
@@ -62,28 +107,16 @@ module RewindlyCI
 
     private
 
-    def validate_configuration!
-      missing = OPT_INS.reject { |key| @env[key] == "1" }
-      raise ConfigurationError, "Set #{missing.join(', ')}=1 to run all acceptance tests" unless missing.empty?
+    def finish_run
+      cleanup_process_group
+      close_output
+      restore_signal_handlers
+      @output.puts("Acceptance artifacts: #{@run_directory}") if @run_directory
+    end
 
-      database_url = @env["REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL"]
-      uri = URI.parse(database_url.to_s)
-      unless %w[postgres postgresql].include?(uri.scheme) && uri.host &&
-        uri.path && !uri.path.empty? && uri.path != "/"
-        raise ConfigurationError, "Set REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL to an explicit PostgreSQL test database URL"
-      end
-
-      @binary = @env["REWINDLYD_BINARY"]
-      unless @binary && File.file?(@binary) && File.executable?(@binary)
-        raise ConfigurationError, "Set REWINDLYD_BINARY to an executable source-built rewindlyd"
-      end
-      @binary = File.realpath(@binary)
-      @timeout = Float(@env.fetch("REWINDLY_RAILS_ACCEPTANCE_TIMEOUT", "180"))
-      raise ConfigurationError, "REWINDLY_RAILS_ACCEPTANCE_TIMEOUT must be positive" unless @timeout.positive? && @timeout.finite?
-    rescue URI::InvalidURIError
-      raise ConfigurationError, "REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL is invalid"
-    rescue ArgumentError
-      raise ConfigurationError, "REWINDLY_RAILS_ACCEPTANCE_TIMEOUT must be a positive number"
+    def child_result(status)
+      code = status.exitstatus || (128 + status.termsig)
+      code.zero? ? validate_summary : code
     end
 
     def prepare_artifacts
@@ -112,8 +145,16 @@ module RewindlyCI
         "REWINDLY_RAILS_ACCEPTANCE_LOG_DIR" => @run_directory,
         "REWINDLY_RAILS_ACCEPTANCE_STRICT" => "1"
       )
-      @child_pid = Process.spawn(child_env, *@command, pgroup: true, out: writer, err: [:child, :out])
-      @output_thread = Thread.new do
+      @child_pid = Process.spawn(child_env, *@command, pgroup: true, out: writer, err: %i[child out])
+      @output_thread = stream_child_output
+    rescue SystemCallError => e
+      raise ExecutionError, "Could not start acceptance tests: #{e.message}"
+    ensure
+      writer&.close
+    end
+
+    def stream_child_output
+      Thread.new do
         loop do
           chunk = @reader.readpartial(4096)
           @transcript.write(chunk)
@@ -123,10 +164,6 @@ module RewindlyCI
       rescue IOError
         nil
       end
-    rescue SystemCallError => error
-      raise ExecutionError, "Could not start acceptance tests: #{error.message}"
-    ensure
-      writer&.close
     end
 
     def wait_for_child
@@ -150,13 +187,17 @@ module RewindlyCI
       raise ExecutionError, "Acceptance did not produce its strict test summary" unless File.file?(path)
 
       summary = JSON.parse(File.read(path))
-      return 0 if summary.is_a?(Hash) && summary["success"] == true && summary["tests"].is_a?(Integer) &&
-        summary["tests"] >= 4 && summary["tests"] == summary["expected_tests"] &&
-        %w[failures errors skips].all? { |key| summary[key] == 0 }
+      return 0 if complete_summary?(summary)
 
       raise ExecutionError, "Acceptance summary contains skipped, missing, or failed tests"
     rescue JSON::ParserError
       raise ExecutionError, "Acceptance test summary is invalid JSON"
+    end
+
+    def complete_summary?(summary)
+      summary.is_a?(Hash) && summary["success"] == true && summary["tests"].is_a?(Integer) &&
+        summary["tests"] >= 4 && summary["tests"] == summary["expected_tests"] &&
+        %w[failures errors skips].all? { |key| summary[key].is_a?(Numeric) && summary[key].zero? }
     end
 
     def cleanup_process_group

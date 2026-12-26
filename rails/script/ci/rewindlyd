@@ -19,9 +19,10 @@ record = {
   started_at: Time.now.utc.iso8601
 }
 File.write(File.join(directory, "daemon-#{pid}.json"), JSON.pretty_generate(record), mode: "wx")
-log = File.open(File.join(directory, "daemon-#{pid}.log"), "wx")
-STDOUT.reopen(log)
-STDERR.reopen(log)
-STDOUT.sync = true
-STDERR.sync = true
+File.open(File.join(directory, "daemon-#{pid}.log"), "wx") do |log|
+  $stdout.reopen(log)
+  $stderr.reopen(log)
+end
+$stdout.sync = true
+$stderr.sync = true
 exec binary, *ARGV

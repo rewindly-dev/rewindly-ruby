@@ -77,6 +77,8 @@ GEM
       nokogiri (>= 1.19.5)
     mini_portile2 (2.8.9)
     minitest (5.27.0)
+    mysql2 (0.5.7)
+      bigdecimal
     nokogiri (1.19.7)
       mini_portile2 (~> 2.8.2)
       racc (~> 1.4)
@@ -156,6 +158,14 @@ GEM
     rspec-mocks (3.13.9)
       diff-lcs (>= 1.2.0, < 2.0)
       rspec-support (~> 3.13.0)
+    rspec-rails (8.1.2)
+      actionpack (>= 7.2)
+      activesupport (>= 7.2)
+      railties (>= 7.2)
+      rspec-core (>= 3.13.0, < 5.0.0)
+      rspec-expectations (>= 3.13.0, < 5.0.0)
+      rspec-mocks (>= 3.13.0, < 5.0.0)
+      rspec-support (>= 3.13.0, < 5.0.0)
     rspec-support (3.13.8)
     rubocop (1.93.0)
       json (>= 2.3)
@@ -177,6 +187,8 @@ GEM
     securerandom (0.4.1)
     thor (1.5.0)
     timeout (0.6.1)
+    trilogy (2.13.3)
+      bigdecimal
     tsort (0.2.0)
     tzinfo (2.0.6)
       concurrent-ruby (~> 1.0)
@@ -195,12 +207,15 @@ PLATFORMS
 
 DEPENDENCIES
   minitest (~> 5.0)
+  mysql2 (~> 0.5)
   pg (~> 1.5)
   rake (~> 13.0)
   rewindly!
   rewindly-rails!
   rspec (~> 3.0)
+  rspec-rails (>= 6)
   rubocop (~> 1.21)
+  trilogy (~> 2.9)
 
 BUNDLED WITH
   4.1.1
