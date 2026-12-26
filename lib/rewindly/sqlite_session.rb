@@ -4,8 +4,9 @@ module Rewindly
   # SQLite shares the HTTP lifecycle but accesses a local file without a proxy.
   # Hooks belong to the caller, who owns the application's pools and workers.
   module SQLiteSession
-    def setup_completed
+    def setup_completed(except_tables: nil)
       return super unless sqlite?
+      raise ArgumentError, 'SQLite does not support except_tables' if except_tables
 
       sqlite_restore_boundary { super }
     end

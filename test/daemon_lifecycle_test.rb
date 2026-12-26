@@ -17,10 +17,7 @@ class DaemonLifecycleTest < Minitest::Test
   end
 
   def test_start_spawns_configured_command_and_waits_until_ready
-    daemon = Rewindly::Daemon.new(
-      binary: '/bin/rewindlyd', http_addr: '127.0.0.1:14000', log_level: :debug,
-      db_type: :postgres, env: { 'REWINDLY_BENCH' => '1' }, log_output: StringIO.new
-    )
+    daemon = configured_daemon
     process = FakeProcess.new(pid: 1234, join_count: 0)
     captured = nil
     popen = lambda do |environment, *command|
@@ -28,11 +25,7 @@ class DaemonLifecycleTest < Minitest::Test
       [StringIO.new, StringIO.new, StringIO.new, process]
     end
 
-    Open3.stub(:popen3, popen) do
-      daemon.stub(:start_drain_thread, FakeThread.new(kill_count: 0)) do
-        daemon.stub(:wait_for_ready, nil) { assert_same daemon, daemon.start(wait_timeout: 3) }
-      end
-    end
+    start_with_captured_output(daemon, popen)
 
     assert_equal 1234, daemon.pid
     assert_equal({ 'REWINDLY_BENCH' => '1' }, captured[0])
@@ -50,7 +43,10 @@ class DaemonLifecycleTest < Minitest::Test
     end
 
     Process.stub(:spawn, spawn) do
-      Process.stub(:detach, ->(pid) { assert_equal process.pid, pid; process }) do
+      Process.stub(:detach, lambda { |pid|
+        assert_equal process.pid, pid
+        process
+      }) do
         daemon.stub(:wait_for_ready, nil) { assert_same daemon, daemon.start }
       end
     end
@@ -95,7 +91,10 @@ class DaemonLifecycleTest < Minitest::Test
     waits = []
     signals = []
 
-    process.stub(:join, ->(timeout = nil) { waits << timeout; timeout ? nil : process }) do
+    process.stub(:join, lambda { |timeout = nil|
+      waits << timeout
+      timeout ? nil : process
+    }) do
       Process.stub(:kill, ->(signal, pid) { signals << [signal, pid] }) { daemon.stop }
     end
 
@@ -154,6 +153,44 @@ class DaemonLifecycleTest < Minitest::Test
     assert_equal 'http://localhost:14000', daemon.control_plane_url
   end
 
+  private
+
+  def start_with_captured_output(daemon, popen)
+    Open3.stub(:popen3, popen) do
+      daemon.stub(:start_drain_thread, FakeThread.new(kill_count: 0)) do
+        daemon.stub(:wait_for_ready, nil) { assert_same daemon, daemon.start(wait_timeout: 3) }
+      end
+    end
+  end
+
+  def configured_daemon
+    Rewindly::Daemon.new(
+      binary: '/bin/rewindlyd', http_addr: '127.0.0.1:14000', log_level: :debug,
+      db_type: :postgres, env: { 'REWINDLY_BENCH' => '1' }, log_output: StringIO.new
+    )
+  end
+
+  def expected_command
+    [
+      '/bin/rewindlyd', '--http-addr', '127.0.0.1:14000',
+      '--log-level', 'debug', '--db-type', 'postgres'
+    ]
+  end
+
+  def populated_daemon
+    daemon = Rewindly::Daemon.new
+    daemon.instance_variable_set(:@pid, 4321)
+    daemon.instance_variable_set(:@stdin, StringIO.new)
+    daemon.instance_variable_set(:@stdout, StringIO.new)
+    daemon.instance_variable_set(:@stderr, StringIO.new)
+    daemon.instance_variable_set(:@process_thread, FakeProcess.new(pid: 4321, join_count: 0))
+    daemon.instance_variable_set(:@stdout_thread, FakeThread.new(kill_count: 0))
+    daemon.instance_variable_set(:@stderr_thread, FakeThread.new(kill_count: 0))
+    daemon
+  end
+end
+
+class DaemonReadinessTest < Minitest::Test
   def test_drain_thread_forwards_prefixed_output
     output = StringIO.new
     daemon = Rewindly::Daemon.new(log_output: output)
@@ -215,26 +252,5 @@ class DaemonLifecycleTest < Minitest::Test
     end
 
     assert stopped
-  end
-
-  private
-
-  def expected_command
-    [
-      '/bin/rewindlyd', '--http-addr', '127.0.0.1:14000',
-      '--log-level', 'debug', '--db-type', 'postgres'
-    ]
-  end
-
-  def populated_daemon
-    daemon = Rewindly::Daemon.new
-    daemon.instance_variable_set(:@pid, 4321)
-    daemon.instance_variable_set(:@stdin, StringIO.new)
-    daemon.instance_variable_set(:@stdout, StringIO.new)
-    daemon.instance_variable_set(:@stderr, StringIO.new)
-    daemon.instance_variable_set(:@process_thread, FakeProcess.new(pid: 4321, join_count: 0))
-    daemon.instance_variable_set(:@stdout_thread, FakeThread.new(kill_count: 0))
-    daemon.instance_variable_set(:@stderr_thread, FakeThread.new(kill_count: 0))
-    daemon
   end
 end

@@ -68,6 +68,12 @@ class SessionConfigMySQLTest < Minitest::Test
     assert_equal 'mydb', opts[:database]
   end
 
+  def test_url_escapes_credentials_and_database
+    session = Rewindly::Session.new(db_type: :mysql, database: 'test/db', user: 'a@b', password: 'a/b:c')
+    assert_equal 'mysql2://a%40b:a%2Fb%3Ac@127.0.0.1:13306/test%2Fdb', session.url
+    assert_equal 'mysql2://a%20b:%2B%25%23@127.0.0.1:13306/test%2Fdb', session.url(user: 'a b', password: '+%#')
+  end
+
   def test_url
     session = Rewindly::Session.new(db_type: :mysql, user: 'root', password: 'secret', database: 'mydb', worker_id: 0)
     assert_equal 'mysql2://root:secret@127.0.0.1:13306/mydb', session.url
@@ -98,7 +104,8 @@ class SessionConfigPostgreSQLTest < Minitest::Test
   end
 
   def test_url
-    session = Rewindly::Session.new(db_type: :postgres, user: 'postgres', password: 'secret', database: 'mydb', worker_id: 0)
+    session = Rewindly::Session.new(db_type: :postgres, user: 'postgres', password: 'secret', database: 'mydb',
+                                    worker_id: 0)
     assert_equal 'postgresql://postgres:secret@127.0.0.1:15432/mydb', session.url
   end
 
@@ -110,7 +117,7 @@ end
 
 class DaemonBinaryPathTest < Minitest::Test
   def setup
-    @original_env = ENV['REWINDLYD_PATH']
+    @original_env = ENV.fetch('REWINDLYD_PATH', nil)
   end
 
   def teardown
@@ -154,7 +161,7 @@ class SessionExceptTablesTest < Minitest::Test
       except_tables: {}
     )
     assert_raises(ArgumentError) do
-      session.send(:normalize_except_tables, ['schema_migrations', 'ar_internal_metadata'])
+      session.send(:normalize_except_tables, %w[schema_migrations ar_internal_metadata])
     end
   end
 
@@ -346,13 +353,13 @@ class SessionHTTPConnectionTest < Minitest::Test
     FakeHTTP.new(start_count: 0, request_count: 0, finish_count: 0, running: false)
   end
 
-  def with_stubbed_http(http)
+  def with_stubbed_http(http, &)
     new_count = 0
     build_http = lambda do |_host, _port|
       new_count += 1
       http
     end
-    Net::HTTP.stub(:new, build_http) { yield }
+    Net::HTTP.stub(:new, build_http, &)
     new_count
   end
 end
