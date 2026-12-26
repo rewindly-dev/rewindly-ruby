@@ -24,15 +24,37 @@ class DaemonRunningTest < Minitest::Test
 
   def test_daemon_running_returns_true_when_server_responds
     # Start a mock server that responds to /healthz with 200
-    start_mock_server(19998, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    start_mock_server(19_998, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
     Rewindly::Rails.configuration.http_addr = "127.0.0.1:19998"
 
     assert Rewindly::Rails.daemon_running?
   end
 
+  def test_refuses_a_different_engine_before_creating_a_session
+    with_existing_daemon("mysql") do |config|
+      config.external_daemon_db_type = :postgres
+      error = assert_raises(Rewindly::Rails::ConfigurationError) { Rewindly::Rails.start_daemon }
+      assert_includes error.message, "mysql"
+      assert_includes error.message, "postgres"
+      assert_includes error.message, config.http_addr
+    end
+  end
+
+  def test_reuses_a_matching_engine
+    with_existing_daemon("postgres") { assert Rewindly::Rails.daemon_running? }
+  end
+
+  def test_unknown_external_engine_requires_explicit_configuration
+    with_existing_daemon(nil) do |config|
+      assert_raises(Rewindly::Rails::ConfigurationError) { Rewindly::Rails.daemon_running? }
+      config.external_daemon_db_type = :postgres
+      assert Rewindly::Rails.daemon_running?
+    end
+  end
+
   def test_daemon_running_returns_false_when_server_returns_error
     # Start a mock server that returns 500
-    start_mock_server(19997, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 5\r\n\r\nerror")
+    start_mock_server(19_997, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 5\r\n\r\nerror")
     Rewindly::Rails.configuration.http_addr = "127.0.0.1:19997"
 
     refute Rewindly::Rails.daemon_running?
@@ -40,17 +62,31 @@ class DaemonRunningTest < Minitest::Test
 
   private
 
+  def with_existing_daemon(engine)
+    header = "Rewindly-Db-Type: #{engine}\r\n" if engine
+    start_mock_server(0, "HTTP/1.1 200 OK\r\n#{header}Content-Length: 2\r\n\r\nok")
+    config = Rewindly::Rails::Configuration.new
+    config.enabled = true
+    config.db_type = :postgres
+    config.http_addr = "127.0.0.1:#{@server.addr[1]}"
+    Rewindly::Rails.stub(:configuration, config) { yield config }
+  end
+
   def start_mock_server(port, response)
     @server = TCPServer.new("127.0.0.1", port)
     @server_thread = Thread.new do
       loop do
-        client = @server.accept rescue break
-        client.gets  # Read request
+        client = begin
+          @server.accept
+        rescue StandardError
+          break
+        end
+        client.gets # Read request
         client.print response
         client.close
       end
     end
-    sleep 0.05  # Wait for server to start
+    sleep 0.05 # Wait for server to start
   end
 
   def stop_mock_server
@@ -107,57 +143,49 @@ class ReconnectActiveRecordTest < Minitest::Test
     skip "ActiveRecord not available" unless defined?(ActiveRecord::Base)
 
     # Create a mock session with a proxy_port
-    mock_session = Struct.new(:proxy_port).new(15432)
+    mock_session = Struct.new(:proxy_port).new(15_432)
     Rewindly::Rails.instance_variable_set(:@session, mock_session)
 
-    # Track what establish_connection receives
     captured_config = nil
-    original_establish = ActiveRecord::Base.method(:establish_connection)
-
-    ActiveRecord::Base.define_singleton_method(:establish_connection) do |config|
-      captured_config = config
-      # Don't actually establish connection in test
-    end
-
-    # Mock connection_pool.db_config to return a worker-specific database name
-    mock_db_config = Struct.new(:database).new("myapp_test_3")
-    mock_connection_pool = Object.new
-    mock_connection_pool.define_singleton_method(:db_config) { mock_db_config }
-    mock_connection_pool.define_singleton_method(:disconnect!) { }
-
-    # Mock Rails.configuration.database_configuration
-    mock_db_configuration = { "test" => { "adapter" => "postgresql", "host" => "localhost" } }
-    mock_rails_config = Struct.new(:database_configuration).new(mock_db_configuration)
-    mock_rails = Module.new do
-      define_singleton_method(:respond_to?) { |m| m == :configuration }
-      define_singleton_method(:configuration) { mock_rails_config }
-    end
-
-    # Temporarily replace Rails constant
-    original_rails = Object.const_get(:Rails) if Object.const_defined?(:Rails)
-    Object.send(:remove_const, :Rails) if Object.const_defined?(:Rails)
-    Object.const_set(:Rails, mock_rails)
-
-    ActiveRecord::Base.stub(:connection_pool, mock_connection_pool) do
-      mock_connection = Object.new
-      mock_connection.define_singleton_method(:execute) { |_sql| }
-
-      ActiveRecord::Base.stub(:connection, mock_connection) do
-        Rewindly::Rails.stub(:wait_for_connected, nil) do
-          Rewindly::Rails.reconnect_active_record
-        end
+    with_test_rails do
+      ActiveRecord::Base.stub(:establish_connection, ->(config) { captured_config = config }) do
+        reconnect_worker
       end
     end
 
     # Verify the database name passed to establish_connection is the worker-specific one
     assert_equal "myapp_test_3", captured_config["database"]
-    assert_equal 15432, captured_config["port"]
+    assert_equal 15_432, captured_config["port"]
     assert_equal "127.0.0.1", captured_config["host"]
-  ensure
-    # Restore original method
-    if original_establish
-      ActiveRecord::Base.define_singleton_method(:establish_connection, original_establish)
+  end
+
+  private
+
+  def reconnect_worker
+    pool = Object.new
+    db_config = Struct.new(:database).new("myapp_test_3")
+    pool.define_singleton_method(:db_config) { db_config }
+    pool.define_singleton_method(:disconnect!) { nil }
+    connection = Object.new
+    connection.define_singleton_method(:execute) { |_sql| nil }
+
+    ActiveRecord::Base.stub(:connection_pool, pool) do
+      ActiveRecord::Base.stub(:connection, connection) do
+        Rewindly::Rails.stub(:wait_for_connected, nil) { Rewindly::Rails.reconnect_active_record }
+      end
     end
+  end
+
+  def with_test_rails
+    original_rails = Object.const_get(:Rails) if Object.const_defined?(:Rails)
+    database = { "test" => { "adapter" => "postgresql", "host" => "localhost" } }
+    config = Struct.new(:database_configuration).new(database)
+    rails = Module.new
+    rails.define_singleton_method(:configuration) { config }
+    Object.send(:remove_const, :Rails) if original_rails
+    Object.const_set(:Rails, rails)
+    yield
+  ensure
     # Restore Rails constant
     Object.send(:remove_const, :Rails) if Object.const_defined?(:Rails)
     Object.const_set(:Rails, original_rails) if original_rails
@@ -278,7 +306,7 @@ class DaemonOwnershipTest < Minitest::Test
     Rewindly::Rails.instance_variable_set(:@daemon_owner_pid, Process.pid)
     Rewindly::Rails.instance_variable_set(:@session, session)
     pool = Object.new
-    pool.define_singleton_method(:disconnect!) { }
+    pool.define_singleton_method(:disconnect!) { nil }
 
     ActiveRecord::Base.stub(:connection_pool, pool) do
       Rewindly::Rails.stop_session

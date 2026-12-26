@@ -3,31 +3,14 @@
 module Rewindly
   module Rails
     class Configuration
-      attr_accessor :binary, :upstream, :user, :password, :base_port, :log_level, :start_timeout, :db_type, :http_addr, :log_output, :search_path, :worker_id, :preload_fixtures
+      attr_accessor :binary, :upstream, :user, :password, :base_port, :log_level, :start_timeout, :db_type, :http_addr,
+                    :external_daemon_db_type, :log_output, :search_path, :worker_id, :preload_fixtures
       attr_reader :except_tables, :passthrough, :test_mode
       attr_writer :enabled, :database
 
       def initialize
-        # Capture once, before Rails boots. A process keeps one connection
-        # strategy throughout its lifetime; annotations only select tests.
-        @test_mode = ENV.fetch("REWINDLY_TEST_MODE", "all").to_sym
-        unless %i[all direct proxy].include?(@test_mode)
-          raise ArgumentError, "REWINDLY_TEST_MODE must be all, direct, or proxy"
-        end
-
-        @binary = nil    # Auto-detect from REWINDLYD_PATH or use 'rewindlyd'
-        @upstream = nil  # Auto-detect from database.yml
-        @database = nil  # Auto-detect from database.yml
-        @user = nil      # Auto-detect from database.yml
-        @password = nil  # Auto-detect from database.yml
-        @base_port = nil # Auto-detect from db_type
-        @log_level = "warn"
-        @start_timeout = 5
-        @db_type = nil   # Auto-detect from database.yml adapter
-        @enabled = nil   # Auto-detect (true in test environment)
-        @http_addr = "127.0.0.1:13000"
-        @log_output = nil # Set to $stderr to see daemon logs
-        @search_path = nil # Auto-detect from database.yml schema_search_path (PostgreSQL only)
+        @test_mode = resolve_test_mode
+        initialize_connection_defaults
         # Tables to exclude from cleanup or use PK caching
         # Format: { "table_name" => { cached: true/false }, ... }
         # - cached: false (or {}) - completely exclude from cleanup
@@ -73,15 +56,13 @@ module Rewindly
       end
 
       def passthrough=(value)
-        unless value == true || value == false
-          raise ArgumentError, 'passthrough must be true or false'
-        end
+        raise ArgumentError, "passthrough must be true or false" unless [true, false].include?(value)
 
         @passthrough = value
       end
 
       def except_tables=(value)
-        raise ArgumentError, 'except_tables must be a Hash' unless value.is_a?(Hash)
+        raise ArgumentError, "except_tables must be a Hash" unless value.is_a?(Hash)
 
         @except_tables = value
       end
@@ -111,10 +92,8 @@ module Rewindly
         case adapter
         when /postgres/
           :postgres
-        when /mysql/
+        when /mysql|trilogy/
           :mysql
-        else
-          nil # Unsupported DB (sqlite3, etc.)
         end
       end
 
@@ -181,12 +160,39 @@ module Rewindly
 
       private
 
+      def resolve_test_mode
+        # Capture once, before Rails boots. A process keeps one connection
+        # strategy throughout its lifetime; annotations only select tests.
+        mode = ENV.fetch("REWINDLY_TEST_MODE", "all").to_sym
+        unless %i[all direct proxy].include?(mode)
+          raise ArgumentError, "REWINDLY_TEST_MODE must be all, direct, or proxy"
+        end
+
+        mode
+      end
+
+      def initialize_connection_defaults
+        @binary = nil    # Auto-detect from REWINDLYD_PATH or use 'rewindlyd'
+        @upstream = nil  # Auto-detect from database.yml
+        @database = nil  # Auto-detect from database.yml
+        @user = nil      # Auto-detect from database.yml
+        @password = nil  # Auto-detect from database.yml
+        @base_port = nil # Auto-detect from db_type
+        @log_level = "warn"
+        @start_timeout = 5
+        @db_type = nil   # Auto-detect from database.yml adapter
+        @enabled = nil   # Auto-detect (true in test environment)
+        @http_addr = "127.0.0.1:13000"
+        @log_output = nil # Set to $stderr to see daemon logs
+        @search_path = nil # Auto-detect from database.yml schema_search_path (PostgreSQL only)
+      end
+
       def test_configuration
         @test_configuration ||= if defined?(::Rails) && ::Rails.respond_to?(:configuration)
-          ::Rails.configuration.database_configuration["test"] || {}
-        else
-          {}
-        end
+                                  ::Rails.configuration.database_configuration["test"] || {}
+                                else
+                                  {}
+                                end
       end
     end
   end

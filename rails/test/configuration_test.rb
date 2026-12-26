@@ -8,7 +8,7 @@ class ConfigurationTest < Minitest::Test
   end
 
   def test_default_values
-    assert_nil @config.binary  # nil to allow REWINDLYD_PATH env fallback
+    assert_nil @config.binary # nil to allow REWINDLYD_PATH env fallback
     assert_nil @config.upstream
     assert_nil @config.db_type
     assert_equal "warn", @config.log_level
@@ -30,66 +30,6 @@ class ConfigurationTest < Minitest::Test
 
     @config.enabled = false
     refute @config.enabled?
-  end
-
-  def test_legacy_mode_includes_tagged_and_untagged_tests
-    with_test_mode(nil) do |config|
-      assert_equal :all, config.test_mode
-      refute config.split_tests?
-      assert config.include_test?(rewindly: true)
-      assert config.include_test?(rewindly: false)
-    end
-  end
-
-  def test_direct_mode_disables_proxy_even_when_explicitly_enabled
-    with_test_mode("direct") do |config|
-      config.enabled = true
-      config.preload_fixtures = true
-      assert config.split_tests?
-      assert config.direct_tests?
-      refute config.enabled?
-      assert config.include_test?(rewindly: false)
-      refute config.include_test?(rewindly: true)
-
-      Rewindly::Rails.stub(:configuration, config) do
-        assert Rewindly::Rails.transactional_tests?
-        refute Rewindly::Rails::FixtureLifecycle.enabled?
-      end
-    end
-  end
-
-  def test_proxy_mode_includes_only_tagged_tests_and_uses_rewindly_cleanup
-    with_test_mode("proxy") do |config|
-      config.enabled = true
-      assert config.proxy_tests?
-      assert config.enabled?
-      assert config.include_test?(rewindly: true)
-      refute config.include_test?(rewindly: false)
-
-      Rewindly::Rails.stub(:configuration, config) do
-        refute Rewindly::Rails.transactional_tests?
-        config.passthrough = true
-        assert Rewindly::Rails.transactional_tests?
-      end
-    end
-  end
-
-  def test_test_mode_is_fixed_when_configuration_is_created
-    with_test_mode("direct") do |config|
-      ENV["REWINDLY_TEST_MODE"] = "proxy"
-      assert config.direct_tests?
-      refute config.respond_to?(:test_mode=)
-    end
-  end
-
-  def test_invalid_test_mode_fails_before_starting_tests
-    original = ENV["REWINDLY_TEST_MODE"]
-    ENV["REWINDLY_TEST_MODE"] = "typo"
-
-    error = assert_raises(ArgumentError) { Rewindly::Rails::Configuration.new }
-    assert_match(/REWINDLY_TEST_MODE must be all, direct, or proxy/, error.message)
-  ensure
-    ENV["REWINDLY_TEST_MODE"] = original
   end
 
   def test_effective_worker_id_from_env
@@ -120,6 +60,14 @@ class ConfigurationTest < Minitest::Test
   def test_effective_db_type_default_without_rails
     # Without Rails, effective_db_type returns nil (no adapter info available)
     assert_nil @config.effective_db_type
+  end
+
+  def test_trilogy_uses_the_mysql_proxy_by_default
+    @config.instance_variable_set(:@test_configuration, { "adapter" => "trilogy" })
+
+    assert_equal :mysql, @config.effective_db_type
+    assert_equal "127.0.0.1:3306", @config.effective_upstream
+    assert_equal 13_306, @config.effective_base_port
   end
 
   def test_effective_db_type_can_be_set
@@ -192,14 +140,14 @@ class ConfigurationTest < Minitest::Test
 
   def test_except_tables_can_be_set_with_hash
     @config.except_tables = {
-      'schema_migrations' => {},
-      'locales' => { cached: true }
+      "schema_migrations" => {},
+      "locales" => { cached: true }
     }
-    assert_equal({ 'schema_migrations' => {}, 'locales' => { cached: true } }, @config.except_tables)
+    assert_equal({ "schema_migrations" => {}, "locales" => { cached: true } }, @config.except_tables)
   end
 
   def test_except_tables_rejects_non_hash_values
-    assert_raises(ArgumentError) { @config.except_tables = ['schema_migrations'] }
+    assert_raises(ArgumentError) { @config.except_tables = ["schema_migrations"] }
   end
 
   def test_passthrough_default_is_false
@@ -213,7 +161,7 @@ class ConfigurationTest < Minitest::Test
 
   def test_passthrough_rejects_non_boolean_values
     assert_raises(ArgumentError) { @config.passthrough = :minimal }
-    assert_raises(ArgumentError) { @config.passthrough = 'minimal' }
+    assert_raises(ArgumentError) { @config.passthrough = "minimal" }
   end
 
   def test_to_proxy_config_includes_passthrough
@@ -224,15 +172,80 @@ class ConfigurationTest < Minitest::Test
 
     assert_equal true, proxy_config[:passthrough]
   end
+end
+
+class TestModeConfigurationTest < Minitest::Test
+  def setup
+    @config = Rewindly::Rails::Configuration.new
+  end
+
+  def test_legacy_mode_includes_tagged_and_untagged_tests
+    with_test_mode(nil) do |config|
+      assert_equal :all, config.test_mode
+      refute config.split_tests?
+      assert config.include_test?(rewindly: true)
+      assert config.include_test?(rewindly: false)
+    end
+  end
+
+  def test_direct_mode_disables_proxy_even_when_explicitly_enabled
+    with_test_mode("direct") do |config|
+      config.enabled = true
+      config.preload_fixtures = true
+      assert config.split_tests?
+      assert config.direct_tests?
+      refute config.enabled?
+      assert config.include_test?(rewindly: false)
+      refute config.include_test?(rewindly: true)
+
+      Rewindly::Rails.stub(:configuration, config) do
+        assert Rewindly::Rails.transactional_tests?
+        refute Rewindly::Rails::FixtureLifecycle.enabled?
+      end
+    end
+  end
+
+  def test_proxy_mode_includes_only_tagged_tests_and_uses_rewindly_cleanup
+    with_test_mode("proxy") do |config|
+      config.enabled = true
+      assert config.proxy_tests?
+      assert config.enabled?
+      assert config.include_test?(rewindly: true)
+      refute config.include_test?(rewindly: false)
+
+      Rewindly::Rails.stub(:configuration, config) do
+        refute Rewindly::Rails.transactional_tests?
+        config.passthrough = true
+        assert Rewindly::Rails.transactional_tests?
+      end
+    end
+  end
+
+  def test_test_mode_is_fixed_when_configuration_is_created
+    with_test_mode("direct") do |config|
+      ENV["REWINDLY_TEST_MODE"] = "proxy"
+      assert config.direct_tests?
+      refute config.respond_to?(:test_mode=)
+    end
+  end
+
+  def test_invalid_test_mode_fails_before_starting_tests
+    original = ENV.fetch("REWINDLY_TEST_MODE", nil)
+    ENV["REWINDLY_TEST_MODE"] = "typo"
+
+    error = assert_raises(ArgumentError) { Rewindly::Rails::Configuration.new }
+    assert_match(/REWINDLY_TEST_MODE must be all, direct, or proxy/, error.message)
+  ensure
+    ENV["REWINDLY_TEST_MODE"] = original
+  end
 
   private
 
   def with_test_mode(mode)
-    original = ENV["REWINDLY_TEST_MODE"]
+    original = ENV.fetch("REWINDLY_TEST_MODE", nil)
     ENV["REWINDLY_TEST_MODE"] = mode
     yield Rewindly::Rails::Configuration.new
   ensure
     ENV["REWINDLY_TEST_MODE"] = original
   end
-
 end

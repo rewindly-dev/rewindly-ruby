@@ -11,14 +11,14 @@ require "stringio"
 class TestRunnerTest < Minitest::Test
   def test_runs_two_fresh_processes_sequentially_and_preserves_arguments
     with_command do |script, log|
-      output, status = run_command(script, log, "space in argument", 'literal $(touch nope); &')
+      output, status = run_command(script, log, "space in argument", "literal $(touch nope); &")
 
       assert status.success?, output
       events = File.readlines(log).map { |line| JSON.parse(line) }
       assert_equal(%w[direct proxy], events.map { |event| event.fetch("mode") })
       refute_equal events[0].fetch("pid"), events[1].fetch("pid")
       events.each do |event|
-        assert_equal ["space in argument", 'literal $(touch nope); &'], event.fetch("arguments")
+        assert_equal ["space in argument", "literal $(touch nope); &"], event.fetch("arguments")
         assert event.fetch("previous_finished"), "partitions overlapped"
       end
     end
@@ -66,7 +66,7 @@ class TestRunnerTest < Minitest::Test
   end
 
   def test_mode_is_overridden_only_in_child_processes
-    original = ENV["REWINDLY_TEST_MODE"]
+    original = ENV.fetch("REWINDLY_TEST_MODE", nil)
     ENV["REWINDLY_TEST_MODE"] = "all"
 
     with_command do |script, log|

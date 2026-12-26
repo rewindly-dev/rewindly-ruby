@@ -9,9 +9,7 @@ require_relative "minitest_selection"
 
 Minitest.singleton_class.prepend(Rewindly::Rails::MinitestSelection::FrameworkMethods)
 Minitest.extensions << "rewindly_selection"
-if defined?(Minitest::Test)
-  Minitest::Test.singleton_class.prepend(Rewindly::Rails::MinitestSelection::TestClassMethods)
-end
+Minitest::Test.singleton_class.prepend(Rewindly::Rails::MinitestSelection::TestClassMethods) if defined?(Minitest::Test)
 Rewindly::Rails::MinitestSelection.validate_proxy_configuration!
 
 if Rewindly::Rails.configuration.enabled? && !Rewindly::Rails.configuration.split_tests?
@@ -22,7 +20,7 @@ end
 
 Minitest.after_run do
   Rewindly::Rails.stop if Rewindly::Rails.configuration.enabled? &&
-    (Rewindly::Rails.daemon || Rewindly::Rails.session)
+                          (Rewindly::Rails.daemon || Rewindly::Rails.session)
 end
 
 module Rewindly
@@ -38,47 +36,31 @@ module Rewindly
 
         # Active Support runs user setup callbacks before before_setup returns.
         # Start at the fixture boundary so those writes are tracked too.
-        Rewindly::Rails.start_test(name)
-        @rewindly_test_started = true
+        rewindly_start_tracking
       end
     end
 
     module MinitestHooks
+      include MinitestTracking
+
       def before_setup
         # This module is also inherited through Minitest::Test. Only the
         # outermost Rails hook should own the fixture/tracking boundary.
-        return super if @rewindly_before_setup_active
+        return super if @rewindly_before_setup_active || rewindly_nested_plain_test?
 
         @rewindly_before_setup_active = true
         begin
           config = Rewindly::Rails.configuration
-          Rewindly::Rails::MinitestSelection.validate_proxy_configuration!
-          if config.enabled? && config.preload_fixtures &&
-              !(defined?(ActiveSupport::TestCase) && is_a?(ActiveSupport::TestCase))
-            raise ConfigurationError,
-              "preload_fixtures requires ActiveSupport::TestCase; disable preload_fixtures for plain Minitest tests"
-          end
-          if config.proxy_tests? && !config.passthrough
-            # Disable Rails isolation before fixture setup, including explicit
-            # per-database transaction opt-ins.
-            self.use_transactional_tests = false if respond_to?(:use_transactional_tests=)
-            self.database_transactions_config = {} if respond_to?(:database_transactions_config=)
-          end
+          rewindly_configure_isolation(config)
 
-          # Initialize Rewindly before super loads fixtures through the proxy.
-          if config.enabled? && !Rewindly::Rails.session
-            Rewindly::Rails.validate_transactional_tests!(:minitest) unless config.proxy_tests?
-            Rewindly::Rails.start
-            Rewindly::Rails.reconnect_active_record
-          end
+          rewindly_connect_before_fixtures(config)
 
           super
           return unless config.enabled? && Rewindly::Rails.session
           return if @rewindly_test_started
 
           # Plain Minitest tests have no Rails fixture boundary to start tracking.
-          Rewindly::Rails.start_test(name)
-          @rewindly_test_started = true
+          rewindly_start_tracking
         ensure
           @rewindly_before_setup_active = false
         end
@@ -95,14 +77,39 @@ module Rewindly
         ensure
           @rewindly_after_teardown_active = false
           if @rewindly_test_started
-            @rewindly_test_started = false
-            result = Rewindly::Rails.end_test
+            result = rewindly_end_tracking
             if Rewindly::Rails::FixtureLifecycle.enabled?
               restore_tables = Rewindly::Rails::FixtureLifecycle.restore_tables(result)
               Rewindly::Rails::FixtureLifecycle.restore!(restore_tables)
             end
           end
         end
+      end
+
+      private
+
+      def rewindly_connect_before_fixtures(config)
+        # Initialize Rewindly before super loads fixtures through the proxy.
+        return unless config.enabled? && !Rewindly::Rails.session
+
+        Rewindly::Rails.validate_transactional_tests!(:minitest) unless config.proxy_tests?
+        Rewindly::Rails.start
+        Rewindly::Rails.reconnect_active_record
+      end
+
+      def rewindly_configure_isolation(config)
+        Rewindly::Rails::MinitestSelection.validate_proxy_configuration!
+        if config.enabled? && config.preload_fixtures &&
+           !(defined?(ActiveSupport::TestCase) && is_a?(ActiveSupport::TestCase))
+          raise ConfigurationError,
+                "preload_fixtures requires ActiveSupport::TestCase; disable preload_fixtures for plain Minitest tests"
+        end
+        return unless config.proxy_tests? && !config.passthrough
+
+        # Disable Rails isolation before fixture setup, including explicit
+        # per-database transaction opt-ins.
+        self.use_transactional_tests = false if respond_to?(:use_transactional_tests=)
+        self.database_transactions_config = {} if respond_to?(:database_transactions_config=)
       end
     end
   end

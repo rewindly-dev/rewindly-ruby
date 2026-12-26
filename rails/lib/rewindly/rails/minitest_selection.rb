@@ -11,7 +11,7 @@ module Rewindly
           return unless config.proxy_tests? && !config.enabled?
 
           raise ConfigurationError,
-            "REWINDLY_TEST_MODE=proxy requires Rewindly to be enabled with PostgreSQL or MySQL"
+                "REWINDLY_TEST_MODE=proxy requires Rewindly to be enabled with PostgreSQL or MySQL"
         end
 
         def prepare(options)
@@ -31,20 +31,7 @@ module Rewindly
             Minitest::Runnable.runnables.any? do |suite|
               next false unless suite <= Minitest::Test
 
-              filter = options[:filter]
-              if defined?(::Rails::TestUnit::Runner)
-                filter = ::Rails::TestUnit::Runner.compose_filter(suite, filter)
-              end
-              filter = normalize_filter(filter)
-              exclude = normalize_filter(options[:exclude])
-
-              # Minitest accepts either a method name or Class#method, and
-              # Rails' file/line filters implement the same === contract.
-              suite.runnable_methods.any? do |method_name|
-                names = [method_name, "#{suite}##{method_name}"]
-                (!filter || names.any? { |name| filter === name }) &&
-                  (!exclude || names.none? { |name| exclude === name })
-              end
+              suite_matches?(suite, options)
             end
           end
         end
@@ -54,6 +41,21 @@ module Rewindly
         end
 
         private
+
+        def suite_matches?(suite, options)
+          filter = options[:filter]
+          filter = ::Rails::TestUnit::Runner.compose_filter(suite, filter) if defined?(::Rails::TestUnit::Runner)
+          filter = normalize_filter(filter)
+          exclude = normalize_filter(options[:exclude])
+
+          # Minitest accepts either a method name or Class#method, and
+          # Rails' file/line filters implement the same === contract.
+          suite.runnable_methods.any? do |method_name|
+            names = [method_name, "#{suite}##{method_name}"]
+            (!filter || names.any?(filter)) &&
+              (!exclude || names.none?(exclude))
+          end
+        end
 
         def configure_executor(empty:)
           executor = Minitest.parallel_executor
@@ -84,17 +86,17 @@ module Rewindly
         def validate_parallelization!
           executor = Minitest.parallel_executor
           threaded = if executor.respond_to?(:parallelize_with)
-            executor.parallelize_with == :threads && executor.size > 1
-          else
-            Minitest::Runnable.runnables.any? do |suite|
-              suite <= Minitest::Test && suite.test_order == :parallel &&
-                !suite.runnable_methods.empty?
-            end
-          end
+                       executor.parallelize_with == :threads && executor.size > 1
+                     else
+                       Minitest::Runnable.runnables.any? do |suite|
+                         suite <= Minitest::Test && suite.test_order == :parallel &&
+                           !suite.runnable_methods.empty?
+                       end
+                     end
           return unless threaded
 
           raise ConfigurationError,
-            "Rewindly proxy tests require process parallelization; thread workers share one test session"
+                "Rewindly proxy tests require process parallelization; thread workers share one test session"
         end
       end
 
@@ -167,7 +169,7 @@ module Rewindly
         # should retain the framework's usual failure behavior.
         def empty_run!(options)
           if Rewindly::Rails.configuration.split_tests? &&
-              MinitestSelection.matching_tests?(options, all_tests: true)
+             MinitestSelection.matching_tests?(options, all_tests: true)
             return true
           end
 

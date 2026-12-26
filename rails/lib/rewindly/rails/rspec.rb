@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require 'rewindly'
-require 'rewindly/rails'
+require "rewindly"
+require "rewindly/rails"
 
 return unless defined?(RSpec)
 
@@ -52,6 +52,55 @@ module Rewindly
         end
       end
     end
+
+    module RSpecLifecycle
+      module_function
+
+      def tracking_enabled?
+        configuration = Rewindly::Rails.configuration
+        return false if configuration.direct_tests? || RSpec.world.example_count.zero?
+
+        if configuration.proxy_tests? && !configuration.enabled?
+          raise Rewindly::Rails::ConfigurationError,
+                "REWINDLY_TEST_MODE=proxy requires Rewindly to be enabled for the test database."
+        end
+        return false unless configuration.enabled?
+
+        Rewindly::Rails.validate_transactional_tests!(:rspec)
+
+        validate_groups! unless configuration.passthrough
+        true
+      end
+
+      def validate_groups!
+        # rspec-rails copies this setting into example groups when they are
+        # defined. Also reject a group override rather than changing it after
+        # fixture support has already been configured.
+        RSpec.world.example_groups.flat_map(&:descendants).each do |group|
+          next if group.filtered_examples.empty?
+          next unless group.respond_to?(:use_transactional_tests) && group.use_transactional_tests
+
+          raise Rewindly::Rails::ConfigurationError,
+                "use_transactional_tests must be disabled for Rewindly example groups. " \
+                "Set config.use_transactional_fixtures = Rewindly::Rails.transactional_tests? before defining examples."
+        end
+      end
+
+      def run_example(example)
+        if Rewindly::Rails.configuration.enabled? && Rewindly::Rails.session
+          test_started = false
+          begin
+            Rewindly::Rails.start_test(example.full_description)
+            test_started = true
+            example.run
+          ensure
+            Rewindly::Rails.end_test if test_started
+          end
+        else
+          example.run
+        end
+      end
+    end
   end
 end
 
@@ -59,35 +108,11 @@ RSpec::Core::FilterManager.prepend(Rewindly::Rails::RSpecSelection)
 RSpec::Core::Runner.prepend(Rewindly::Rails::RSpecPartitionRunner)
 
 RSpec.configure do |config|
-  rewindly_started = false
+  lifecycle = Rewindly::Rails::RSpecLifecycle
 
   config.prepend_before(:suite) do
-    configuration = Rewindly::Rails.configuration
-    next if configuration.direct_tests? || RSpec.world.example_count.zero?
+    next unless lifecycle.tracking_enabled?
 
-    if configuration.proxy_tests? && !configuration.enabled?
-      raise Rewindly::Rails::ConfigurationError,
-            'REWINDLY_TEST_MODE=proxy requires Rewindly to be enabled for the test database.'
-    end
-    next unless configuration.enabled?
-
-    Rewindly::Rails.validate_transactional_tests!(:rspec)
-
-    # rspec-rails copies this setting into example groups when they are
-    # defined. Also reject a group override rather than changing it after
-    # fixture support has already been configured.
-    unless configuration.passthrough
-      RSpec.world.example_groups.flat_map(&:descendants).each do |group|
-        next if group.filtered_examples.empty?
-        next unless group.respond_to?(:use_transactional_tests) && group.use_transactional_tests
-
-        raise Rewindly::Rails::ConfigurationError,
-              'use_transactional_tests must be disabled for Rewindly example groups. ' \
-              'Set config.use_transactional_fixtures = Rewindly::Rails.transactional_tests? before defining examples.'
-      end
-    end
-
-    rewindly_started = true
     Rewindly::Rails.start
 
     # This process uses the proxy pool for its entire suite.
@@ -95,27 +120,15 @@ RSpec.configure do |config|
   end
 
   config.append_after(:suite) do
-    next unless rewindly_started
-
-    begin
+    # Helpers can start Rewindly before the suite or in an empty partition.
+    if Rewindly::Rails.daemon && !Rewindly::Rails.owns_daemon?
+      Rewindly::Rails.stop_session if Rewindly::Rails.session
+    elsif Rewindly::Rails.session || Rewindly::Rails.owns_daemon?
       Rewindly::Rails.stop
-    ensure
-      rewindly_started = false
     end
   end
 
   config.around(:each) do |example|
-    if Rewindly::Rails.configuration.enabled? && Rewindly::Rails.session
-      test_started = false
-      begin
-        Rewindly::Rails.start_test(example.full_description)
-        test_started = true
-        example.run
-      ensure
-        Rewindly::Rails.end_test if test_started
-      end
-    else
-      example.run
-    end
+    lifecycle.run_example(example)
   end
 end

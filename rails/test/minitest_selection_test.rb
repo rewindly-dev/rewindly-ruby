@@ -5,8 +5,62 @@ require "json"
 require "open3"
 require "tmpdir"
 
-class MinitestSelectionTest < Minitest::Test
+module MinitestSelectionSupport
   SUITE = File.expand_path("fixtures/minitest_selection/suite.rb", __dir__)
+
+  FLAGS = %i[nested preload disabled teardown_failure fixture_teardown_failure threads processes].freeze
+
+  private
+
+  def run_suite(mode, args: [], line: nil, **flags)
+    unknown = flags.keys - FLAGS
+    raise ArgumentError, "Unknown selection options: #{unknown}" unless unknown.empty?
+
+    Dir.mktmpdir("rewindly-minitest-selection") do |directory|
+      events_path = File.join(directory, "events.jsonl")
+      env = {
+        "REWINDLY_TEST_MODE" => mode,
+        "REWINDLY_SELECTION_EVENTS" => events_path,
+        "REWINDLY_SELECTION_LINE" => line&.to_s,
+        "PARALLEL_WORKERS" => flags[:processes] ? "2" : nil,
+        "RAILS_ENV" => nil,
+        "MT_NO_PLUGINS" => "1"
+      }
+      FLAGS.each { |flag| env["REWINDLY_SELECTION_#{flag.upcase}"] = flags[flag] ? "1" : nil }
+      output, status = Open3.capture2e(env, RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), SUITE, *args)
+      events = File.exist?(events_path) ? File.readlines(events_path).map { |event| JSON.parse(event) } : []
+      { output: output, status: status, events: events }
+    end
+  end
+
+  def test_events(result)
+    result[:events].select { |event| event.first == "test" }.map { |event| event.drop(1) }
+  end
+
+  def fixture_events(result)
+    result[:events].select { |event| event.first == "fixtures" }
+  end
+
+  def event_count(result, name)
+    result[:events].count { |event| event.first == name }
+  end
+
+  def assert_tracking_order(result)
+    full_events = result[:events]
+    events = full_events.map(&:first)
+    events.each_index.select { |index| events[index] == "start" }.each do |index|
+      if full_events[index][1].start_with?("test_plain_")
+        assert_equal %w[start setup test teardown end], events[index, 5]
+        next
+      end
+      assert_equal "fixtures", events[index - 1]
+      assert_equal %w[start setup test teardown fixture_teardown end], events[index, 6]
+    end
+  end
+end
+
+class MinitestSelectionTest < Minitest::Test
+  include MinitestSelectionSupport
 
   def test_direct_partition_keeps_rails_transactions_and_never_uses_proxy
     result = run_suite("direct", preload: true)
@@ -14,11 +68,11 @@ class MinitestSelectionTest < Minitest::Test
 
     assert_equal(
       [
-        ["InheritedSelectionTest", "test_direct"],
-        ["MixedSelectionTest", "test_direct"],
-        ["PlainSelectionTest", "test_plain_direct"],
-        ["SiblingSelectionTest", "test_direct"],
-        ["SiblingSelectionTest", "test_sibling_direct"]
+        %w[InheritedSelectionTest test_direct],
+        %w[MixedSelectionTest test_direct],
+        %w[PlainSelectionTest test_plain_direct],
+        %w[SiblingSelectionTest test_direct],
+        %w[SiblingSelectionTest test_sibling_direct]
       ],
       test_events(result).sort
     )
@@ -32,17 +86,17 @@ class MinitestSelectionTest < Minitest::Test
 
     assert_equal(
       [
-        ["ClassSelectionTest", "test_class_tagged"],
-        ["InheritedClassSelectionTest", "test_class_tagged"],
-        ["InheritedClassSelectionTest", "test_inherited_class_tagged"],
-        ["InheritedSelectionTest", "test_child_tagged"],
-        ["InheritedSelectionTest", "test_explicit"],
-        ["InheritedSelectionTest", "test_tagged"],
-        ["MixedSelectionTest", "test_explicit"],
-        ["MixedSelectionTest", "test_tagged"],
-        ["PlainSelectionTest", "test_plain_tagged"],
-        ["SiblingSelectionTest", "test_explicit"],
-        ["SiblingSelectionTest", "test_tagged"]
+        %w[ClassSelectionTest test_class_tagged],
+        %w[InheritedClassSelectionTest test_class_tagged],
+        %w[InheritedClassSelectionTest test_inherited_class_tagged],
+        %w[InheritedSelectionTest test_child_tagged],
+        %w[InheritedSelectionTest test_explicit],
+        %w[InheritedSelectionTest test_tagged],
+        %w[MixedSelectionTest test_explicit],
+        %w[MixedSelectionTest test_tagged],
+        %w[PlainSelectionTest test_plain_tagged],
+        %w[SiblingSelectionTest test_explicit],
+        %w[SiblingSelectionTest test_tagged]
       ],
       test_events(result).sort
     )
@@ -70,13 +124,13 @@ class MinitestSelectionTest < Minitest::Test
   def test_name_filter_intersects_annotations
     result = run_suite("proxy", args: ["-n", "MixedSelectionTest#test_tagged"])
     assert result[:status].success?, result[:output]
-    assert_equal [["MixedSelectionTest", "test_tagged"]], test_events(result)
+    assert_equal [%w[MixedSelectionTest test_tagged]], test_events(result)
   end
 
   def test_plain_minitest_subclass_uses_proxy_when_rails_classes_are_loaded
     result = run_suite("proxy", args: ["-n", "PlainSelectionTest#test_plain_tagged"])
     assert result[:status].success?, result[:output]
-    assert_equal [["PlainSelectionTest", "test_plain_tagged"]], test_events(result)
+    assert_equal [%w[PlainSelectionTest test_plain_tagged]], test_events(result)
     assert_equal 1, event_count(result, "session")
     assert_equal 1, event_count(result, "reconnect")
     assert_equal 1, event_count(result, "start")
@@ -91,6 +145,22 @@ class MinitestSelectionTest < Minitest::Test
     assert_empty test_events(result)
     assert_equal 0, event_count(result, "session")
   end
+
+  def test_nested_plain_test_shares_outer_tracking
+    %w[all proxy].each do |mode|
+      result = run_suite(mode, args: ["-n", "NestedSelectionTest#test_outer"], nested: true)
+      assert result[:status].success?, result[:output]
+      events = result[:events].map(&:first)
+      assert_equal 1, events.count("start")
+      assert_equal 1, events.count("end")
+      assert_equal %w[inner_setup inner_body inner_teardown outer_resumed teardown fixture_teardown end],
+                   events[events.index("inner_setup"), 7]
+    end
+  end
+end
+
+class MinitestFilterTest < Minitest::Test
+  include MinitestSelectionSupport
 
   def test_empty_named_partition_succeeds_without_a_daemon
     result = run_suite("proxy", args: ["-n", "MixedSelectionTest#test_direct"])
@@ -173,55 +243,5 @@ class MinitestSelectionTest < Minitest::Test
     assert_includes result[:output], "fixture teardown failed"
     assert_equal 1, event_count(result, "end")
     assert_tracking_order(result)
-  end
-
-  private
-
-  def run_suite(mode, args: [], preload: false, disabled: false, teardown_failure: false, fixture_teardown_failure: false, threads: false, processes: false, line: nil)
-    Dir.mktmpdir("rewindly-minitest-selection") do |directory|
-      events_path = File.join(directory, "events.jsonl")
-      env = {
-        "REWINDLY_TEST_MODE" => mode,
-        "REWINDLY_SELECTION_EVENTS" => events_path,
-        "REWINDLY_SELECTION_PRELOAD" => preload ? "1" : nil,
-        "REWINDLY_SELECTION_DISABLED" => disabled ? "1" : nil,
-        "REWINDLY_SELECTION_TEARDOWN_FAILURE" => teardown_failure ? "1" : nil,
-        "REWINDLY_SELECTION_FIXTURE_TEARDOWN_FAILURE" => fixture_teardown_failure ? "1" : nil,
-        "REWINDLY_SELECTION_THREADS" => threads ? "1" : nil,
-        "REWINDLY_SELECTION_PROCESSES" => processes ? "1" : nil,
-        "REWINDLY_SELECTION_LINE" => line&.to_s,
-        "PARALLEL_WORKERS" => processes ? "2" : nil,
-        "RAILS_ENV" => nil,
-        "MT_NO_PLUGINS" => "1"
-      }
-      output, status = Open3.capture2e(env, RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), SUITE, *args)
-      events = File.exist?(events_path) ? File.readlines(events_path).map { |event| JSON.parse(event) } : []
-      { output: output, status: status, events: events }
-    end
-  end
-
-  def test_events(result)
-    result[:events].select { |event| event.first == "test" }.map { |event| event.drop(1) }
-  end
-
-  def fixture_events(result)
-    result[:events].select { |event| event.first == "fixtures" }
-  end
-
-  def event_count(result, name)
-    result[:events].count { |event| event.first == name }
-  end
-
-  def assert_tracking_order(result)
-    full_events = result[:events]
-    events = full_events.map(&:first)
-    events.each_index.select { |index| events[index] == "start" }.each do |index|
-      if full_events[index][1].start_with?("test_plain_")
-        assert_equal %w[start setup test teardown end], events[index, 5]
-        next
-      end
-      assert_equal "fixtures", events[index - 1]
-      assert_equal %w[start setup test teardown fixture_teardown end], events[index, 6]
-    end
   end
 end

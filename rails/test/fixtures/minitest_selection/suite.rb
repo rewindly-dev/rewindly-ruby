@@ -72,9 +72,7 @@ end
 require "rewindly/rails/minitest"
 
 # Legacy integration requires a suite-wide opt-out of Rails transactions.
-if Rewindly::Rails.configuration.test_mode == :all
-  ActiveSupport::TestCase.use_transactional_tests = false
-end
+ActiveSupport::TestCase.use_transactional_tests = false if Rewindly::Rails.configuration.test_mode == :all
 
 class SelectionBase < ActiveSupport::TestCase
   # A per-database override must also be disabled in proxy tests.
@@ -155,6 +153,19 @@ class PlainSelectionTest < Minitest::Test
   rewindly_test "plain tagged" do
     record_selection_event(["test", self.class.name, name])
     assert Rewindly::Rails.session
+  end
+end
+
+if ENV["REWINDLY_SELECTION_NESTED"] == "1"
+  class NestedSelectionTest < SelectionBase
+    rewindly_test "outer" do
+      inner = Minitest::Test.new("test_body")
+      inner.define_singleton_method(:setup) { record_selection_event(["inner_setup"]) }
+      inner.define_singleton_method(:test_body) { record_selection_event(["inner_body"]) }
+      inner.define_singleton_method(:teardown) { record_selection_event(["inner_teardown"]) }
+      assert_empty inner.run.failures
+      record_selection_event(["outer_resumed"])
+    end
   end
 end
 

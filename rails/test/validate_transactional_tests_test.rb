@@ -4,13 +4,10 @@ require "test_helper"
 
 class ValidateTransactionalTestsTest < Minitest::Test
   def teardown
-    # Clean up any stubbed constants
-    if Object.const_defined?(:RSpec)
-      Object.send(:remove_const, :RSpec)
-    end
-    if Object.const_defined?(:ActiveSupport) && ActiveSupport.const_defined?(:TestCase)
-      ActiveSupport.send(:remove_const, :TestCase)
-    end
+    return unless @stub_parent
+
+    @stub_parent.send(:remove_const, @stub_name)
+    @stub_parent.const_set(@stub_name, @original) if @had_original
   end
 
   def test_raises_error_when_rspec_transactional_fixtures_enabled
@@ -19,7 +16,7 @@ class ValidateTransactionalTestsTest < Minitest::Test
     rspec_module = Module.new do
       define_singleton_method(:configuration) { rspec_config }
     end
-    Object.const_set(:RSpec, rspec_module)
+    stub_constant(Object, :RSpec, rspec_module)
 
     error = assert_raises(Rewindly::Rails::ConfigurationError) do
       Rewindly::Rails.validate_transactional_tests!(:rspec)
@@ -35,7 +32,7 @@ class ValidateTransactionalTestsTest < Minitest::Test
     rspec_module = Module.new do
       define_singleton_method(:configuration) { rspec_config }
     end
-    Object.const_set(:RSpec, rspec_module)
+    stub_constant(Object, :RSpec, rspec_module)
 
     # Should not raise
     Rewindly::Rails.validate_transactional_tests!(:rspec)
@@ -43,15 +40,9 @@ class ValidateTransactionalTestsTest < Minitest::Test
 
   def test_raises_error_when_minitest_transactional_tests_enabled
     # Stub ActiveSupport::TestCase with transactional tests enabled
-    unless Object.const_defined?(:ActiveSupport)
-      Object.const_set(:ActiveSupport, Module.new)
-    end
-    test_case = Class.new do
-      def self.use_transactional_tests
-        true
-      end
-    end
-    ActiveSupport.const_set(:TestCase, test_case)
+    test_case = Class.new
+    test_case.define_singleton_method(:use_transactional_tests) { true }
+    stub_constant(ActiveSupport, :TestCase, test_case)
 
     error = assert_raises(Rewindly::Rails::ConfigurationError) do
       Rewindly::Rails.validate_transactional_tests!(:minitest)
@@ -63,15 +54,9 @@ class ValidateTransactionalTestsTest < Minitest::Test
 
   def test_does_not_raise_when_minitest_transactional_tests_disabled
     # Stub ActiveSupport::TestCase with transactional tests disabled
-    unless Object.const_defined?(:ActiveSupport)
-      Object.const_set(:ActiveSupport, Module.new)
-    end
-    test_case = Class.new do
-      def self.use_transactional_tests
-        false
-      end
-    end
-    ActiveSupport.const_set(:TestCase, test_case)
+    test_case = Class.new
+    test_case.define_singleton_method(:use_transactional_tests) { false }
+    stub_constant(ActiveSupport, :TestCase, test_case)
 
     # Should not raise
     Rewindly::Rails.validate_transactional_tests!(:minitest)
@@ -92,11 +77,21 @@ class ValidateTransactionalTestsTest < Minitest::Test
     rspec_module = Module.new do
       define_singleton_method(:configuration) { rspec_config }
     end
-    Object.const_set(:RSpec, rspec_module)
+    stub_constant(Object, :RSpec, rspec_module)
 
     # Should not raise because passthrough mode skips validation
     Rewindly::Rails.validate_transactional_tests!(:rspec)
   ensure
     Rewindly::Rails.configuration.passthrough = original_passthrough
+  end
+
+  private
+
+  def stub_constant(parent, name, value)
+    @stub_parent = parent
+    @stub_name = name
+    @had_original = parent.const_defined?(name, false)
+    @original = parent.send(:remove_const, name) if @had_original
+    parent.const_set(name, value)
   end
 end

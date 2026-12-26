@@ -34,7 +34,7 @@ class SetupTest < Minitest::Test
     end
 
     assert_nil Rewindly::Rails.instance_variable_get(:@session),
-      "Session should not be created when disabled"
+               "Session should not be created when disabled"
   end
 
   def test_setup_does_not_raise_when_disabled
@@ -57,7 +57,7 @@ class SetupTest < Minitest::Test
       Rewindly::Rails.start_test("second")
       Rewindly::Rails.end_test
 
-      assert_equal [:setup_completed, ["start", "first"], :end, ["start", "second"], :end], events
+      assert_equal [:setup_completed, %w[start first], :end, %w[start second], :end], events
     end
   end
 
@@ -68,33 +68,34 @@ class SetupTest < Minitest::Test
       end
       Rewindly::Rails.start_test("first")
 
-      assert_equal [:seeds, :setup_completed, ["start", "first"]], events
+      assert_equal [:seeds, :setup_completed, %w[start first]], events
     end
   end
 
   def test_failed_setup_does_not_start_tracking_and_can_be_retried
     with_proxy_session do |events|
-      session = Rewindly::Rails.session
       attempts = 0
-      session.define_singleton_method(:setup_completed) do
+      complete_setup = lambda do
         attempts += 1
-        raise Rewindly::SessionError, "setup failed" if attempts == 1
+        raise Rewindly::SessionError.new("setup failed", status: 412) if attempts == 1
 
         events << :setup_completed
       end
 
-      assert_raises(Rewindly::SessionError) { Rewindly::Rails.start_test("first") }
-      assert_empty events
-      Rewindly::Rails.start_test("retry")
+      Rewindly::Rails.session.stub(:setup_completed, complete_setup) do
+        assert_raises(Rewindly::SessionError) { Rewindly::Rails.start_test("first") }
+        assert_empty events
+        Rewindly::Rails.start_test("retry")
+      end
       assert_equal 2, attempts
-      assert_equal [:setup_completed, ["start", "retry"]], events
+      assert_equal [:setup_completed, %w[start retry]], events
     end
   end
 
   private
 
   def with_proxy_session
-    original_mode = ENV["REWINDLY_TEST_MODE"]
+    original_mode = ENV.fetch("REWINDLY_TEST_MODE", nil)
     ENV["REWINDLY_TEST_MODE"] = "proxy"
     config = Rewindly::Rails::Configuration.new
     config.enabled = true
@@ -113,7 +114,7 @@ class SetupTest < Minitest::Test
 
   def assert_nothing_raised
     yield
-  rescue => e
+  rescue StandardError => e
     flunk "Expected no exception, but got #{e.class}: #{e.message}"
   end
 end
