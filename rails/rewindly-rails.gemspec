@@ -16,18 +16,14 @@ Gem::Specification.new do |spec|
 
   spec.metadata["homepage_uri"] = spec.homepage
   spec.metadata["source_code_uri"] = spec.homepage
+  spec.metadata["rubygems_mfa_required"] = "true"
 
-  spec.files = Dir.chdir(__dir__) do
-    (`git ls-files -z`.split("\x0") + Dir["lib/**/*.rb", "exe/*"]).uniq.reject do |f|
-      (File.expand_path(f) == __FILE__) ||
-        f.start_with?(*%w[bin/ test/ spec/ features/ .git .github])
-    end
-  end
+  spec.files = Dir.chdir(__dir__) { Dir.glob(%w[CHANGELOG.md LICENSE README.md docs/*.md exe/* lib/**/*.rb]) }
   spec.bindir = "exe"
   spec.executables = ["rewindly-test"]
   spec.require_paths = ["lib"]
 
-  spec.add_dependency "rewindly", "~> 0.1"
-  spec.add_dependency "railties", ">= 7.0"
   spec.add_dependency "activerecord", ">= 7.0"
+  spec.add_dependency "railties", ">= 7.0"
+  spec.add_dependency "rewindly", "~> 0.1"
 end

@@ -19,11 +19,6 @@ Gem::Specification.new do |spec|
   spec.metadata['changelog_uri'] = 'https://github.com/rewindly-dev/rewindly-ruby/blob/main/CHANGELOG.md'
   spec.metadata['rubygems_mfa_required'] = 'true'
 
-  spec.files = Dir.chdir(__dir__) do
-    `git ls-files -z`.split("\x0").reject do |f|
-      (File.expand_path(f) == __FILE__) ||
-        f.start_with?(*%w[bin/ test/ spec/ features/ example/ rails/ .git .github])
-    end
-  end
+  spec.files = Dir.chdir(__dir__) { Dir.glob(%w[CHANGELOG.md LICENSE README.md docs/*.md lib/**/*.rb rewindly-core.json]) }
   spec.require_paths = ['lib']
 end
