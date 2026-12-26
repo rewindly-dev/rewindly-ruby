@@ -7,7 +7,7 @@ require "open3"
 require "rbconfig"
 
 class InstallGeneratorTest < Minitest::Test
-  GENERATE = <<~'RUBY'
+  GENERATE = <<~RUBY
     require "rails/generators"
     require "rewindly/rails/generators/install_generator"
     root = Pathname.new(ARGV.fetch(0))
@@ -16,6 +16,23 @@ class InstallGeneratorTest < Minitest::Test
       Rewindly::Rails::Generators::InstallGenerator.new([], {}, destination_root: root.to_s).invoke_all
     end
   RUBY
+
+  def test_initializer_applies_debug_only_in_test
+    generate("test/test_helper.rb", "require 'rails/test_help'\n") do |_helper, path|
+      File.write(path, File.read(path).sub("# config.log_level", "config.log_level"))
+      verify = <<~RUBY
+        require "rails"
+        Rails.env = "development"
+        load ARGV.first
+        require "rewindly/rails"
+        Rails.env = "test"
+        load ARGV.first
+        abort unless Rewindly::Rails.configuration.effective_log_level == "debug"
+      RUBY
+      output, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", verify, path)
+      assert status.success?, output
+    end
+  end
 
   def test_minitest_install_adds_mode_aware_transactions_with_double_quoted_require
     helper = <<~RUBY
@@ -40,7 +57,7 @@ class InstallGeneratorTest < Minitest::Test
       end
     RUBY
     generate("test/test_helper.rb", helper) do |result|
-      assert_equal 1, result.scan(/require ["']rewindly\/rails\/minitest["']/).size
+      assert_equal 1, result.scan(%r{require ["']rewindly/rails/minitest["']}).size
       assert_equal 1, result.scan("self.use_transactional_tests = Rewindly::Rails.transactional_tests?").size
       refute_includes result, "self.use_transactional_tests = false"
     end
@@ -74,7 +91,7 @@ class InstallGeneratorTest < Minitest::Test
       File.write(absolute_path, helper)
       output, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", GENERATE, directory)
       assert status.success?, output
-      yield File.read(absolute_path)
+      yield File.read(absolute_path), File.join(directory, "config/initializers/rewindly.rb")
     end
   end
 end
