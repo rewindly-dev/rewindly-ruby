@@ -46,7 +46,19 @@ The tests run two concurrent Rails `parallelize` workers, check each
 worker's database and proxy port, and verify that teardown closes both
 sessions. A separate process reuses a running daemon and checks committed
 writes through Minitest. The RSpec suite checks cleanup both with and
-without fixtures loaded through `rspec-rails`.
+without fixtures loaded through `rspec-rails`. It counts fixture inserts with
+preloading on and off, switches fixture sets, runs selected proxy examples
+and verifies restored rows from a separate connection. If one table has no
+primary key, the suite checks that the entire fixture load rolls back and
+the next example runs normally. It also checks that cached seeds survive
+fixture changes. The switch removes related parent and child fixtures by
+UUID and composite key while preserving rows created in `before(:context)`.
+
+The fixture order test runs 24 groups individually and all 576 ordered pairs.
+It combines three fixture choices (none or one of two tables), an optional
+`before(:context)` insert and four example operations (no write, insert,
+update or delete). Each group checks its initial rows and the state after
+cleanup. The suite runs 1,176 examples in one rspec-rails process.
 
 On MySQL, both `mysql2` and Trilogy run the default hooks and Minitest fixture
 preloading. Tests cover database-qualified updates, generated columns and
@@ -93,7 +105,8 @@ bundle exec rake test:acceptance_split
 ## CI and Dependency Versions
 
 CI checks the minimum Ruby 3.1 and Rails 7.0 combination with the Ruby
-client and the default Minitest and RSpec hooks against PostgreSQL.
+client, the default Minitest and RSpec hooks, and rspec-rails fixture
+preloading and restoration against PostgreSQL.
 CI runs the unit suite on every combination of Ruby 3.3, 3.4, and 4.0
 with Rails 7.2, 8.0, and 8.1, plus Ruby 4.1 with Rails 8.1.
 

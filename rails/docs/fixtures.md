@@ -1,8 +1,8 @@
-# Preloading Minitest fixtures
+# Preloading Rails fixtures
 
 When transactional tests are disabled, Rails reloads all fixtures before every
-test. Rewindly can instead load them once per worker and restore only fixture
-tables touched by the test:
+test. Rewindly can reuse fixtures within a worker and restore only fixture
+tables touched by the test. This is opt-in for Minitest and rspec-rails.
 
 ```ruby
 # config/initializers/rewindly.rb
@@ -23,6 +23,39 @@ fixture rows are restored from the worker-local baseline after each test.
 The atomic end response reports UPDATE/DELETE/TRUNCATE/UPSERT tables separately,
 so INSERT-only fixture tables skip the baseline upsert.
 
+## RSpec
+
+Follow the [RSpec setup](../README.md#rspec) and declare fixtures normally.
+
+```ruby
+RSpec.describe User, type: :model do
+  fixtures :users
+
+  it "changes a user" do
+    users(:alice).update!(name: "Changed")
+  end
+
+  it "sees the original name" do
+    expect(users(:alice).name).to eq("Alice")
+  end
+end
+```
+
+Only selected proxy examples participate. Consecutive examples with the same
+fixture names, paths and class mappings share one load, even across groups.
+Rails still initializes fixture accessors for each example. Rewindly tracks
+writes in example setup, the example itself and teardown.
+
+Switching sets loads the new set. In tables used only by the previous set,
+Rewindly deletes rows by their saved primary keys. Rows added by the next
+group's `before(:context)` with different keys survive this switch. Rails
+still replaces the contents of tables it loads, so create rows for those
+tables in `before(:example)` after fixture setup.
+
+An rspec-rails group without fixtures uses an empty set. Returning to a previous
+set evaluates its ERB again. Plain RSpec without Rails fixture support keeps its
+normal cleanup. Direct and passthrough runs use Rails' usual behavior.
+
 ## Restoration limits
 
 - `cached: true` alone stores primary keys only. To restore updated or
@@ -36,15 +69,14 @@ so INSERT-only fixture tables skip the baseline upsert.
 
 ## Fixture requirements
 
-Preloading applies to Active Support/Minitest fixtures. RSpec can share the
-configuration but does not preload fixtures. For PostgreSQL tables outside
-the search path, use a schema-qualified model table name such as
+For PostgreSQL tables outside the search path, use a schema-qualified model
+table name such as
 `self.table_name = "other.items"`. Use the same qualification in
 `except_tables` and SQL statements.
 
-Every fixture table must have a primary key. Rails evaluates fixture ERB
-once per worker and reports the inserted tables, including join tables,
-during setup. Avoid fixtures that rely on fresh values for every test.
+Every fixture table must have a primary key. Rails reports the inserted tables,
+including join tables, during setup. Minitest evaluates fixture ERB once per
+worker. Avoid fixtures that rely on fresh values for every test.
 
 A plain `Minitest::Test` run inside a tracked test on the same thread shares
 the outer session. Its setup and teardown run normally. Its database changes

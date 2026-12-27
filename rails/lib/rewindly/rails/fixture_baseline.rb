@@ -3,15 +3,39 @@
 module Rewindly
   module Rails
     module FixtureBaseline
+      def loaded?
+        !@loaded_fixtures.nil?
+      end
+
+      def preload_rspec!(key, &)
+        return @loaded_fixtures if loaded? && @rspec_key == key
+
+        defer_table_discovery!
+        ActiveRecord::FixtureSet.reset_cache
+        previous_tables = loaded? ? @fixture_tables : []
+        fixtures, tables, keys = load_validated_fixtures(&)
+        @loaded_fixtures = nil
+        remove_fixture_rows(previous_tables - tables)
+        options = register_fixture_tables(tables)
+        capture_baseline!(keys)
+        Rewindly::Rails.setup_completed(**options)
+        @rspec_key = key
+        @loaded_fixtures = fixtures
+      end
+
       private
 
-      def discover_fixture_tables(fixtures)
-        names = fixtures.values.flat_map do |set|
-          set.rewindly_table_names || raise(ConfigurationError, "Missing table names for loaded fixtures")
+      # Rails inserts the whole set before returning the expanded table names.
+      # Roll back every insert if any key is missing. The daemon reads the
+      # committed rows on another connection after this transaction ends.
+      def load_validated_fixtures
+        connection = ActiveRecord::Base.connection
+        connection.transaction(requires_new: true) do
+          fixtures = yield
+          tables = fixture_table_names(fixtures)
+          keys = baseline_primary_keys(connection, cached_exception_tables | tables)
+          [fixtures, tables, keys]
         end
-        @fixture_tables = names.map { |name| normalize_table(name) }.uniq.sort.freeze
-        @baseline_tables = (cached_exception_tables | @fixture_tables).sort.freeze
-        { except_tables: @fixture_tables.to_h { |name| [name, { cached: true }] } }
       end
 
       def build_fixture_sets(test_case)
@@ -50,7 +74,7 @@ module Rewindly
         end.uniq.sort
       end
 
-      def capture_baseline!
+      def capture_baseline!(keys = nil)
         connection = ActiveRecord::Base.connection
         @baseline_positions = tracked_baseline_tables.each_with_index.to_h
         @table_aliases = table_aliases(connection)
@@ -58,9 +82,7 @@ module Rewindly
         @baseline_rows = tracked_baseline_tables.to_h do |table|
           [table, baseline_rows(connection, table)]
         end
-        @primary_keys = tracked_baseline_tables.to_h do |table|
-          [table, primary_keys_for(connection, table)]
-        end
+        @primary_keys = keys || baseline_primary_keys(connection, tracked_baseline_tables)
         @dependent_tables, @mutating_dependent_tables = build_dependency_graphs(connection)
       end
 
@@ -69,6 +91,10 @@ module Rewindly
         writable = connection.columns(table).reject(&:virtual?).map(&:name)
         projection = quote_columns(connection, writable).join(", ")
         connection.select_all("SELECT #{projection} FROM #{connection.quote_table_name(table)}")
+      end
+
+      def baseline_primary_keys(connection, tables)
+        tables.to_h { |table| [table, primary_keys_for(connection, table)] }
       end
 
       def primary_keys_for(connection, table)

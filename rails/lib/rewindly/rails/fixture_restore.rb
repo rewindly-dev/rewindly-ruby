@@ -5,6 +5,33 @@ module Rewindly
     module FixtureRestore
       private
 
+      # The next group's before(:context) has already run. Only remove keys
+      # captured when Rails loaded the previous fixture set.
+      def remove_fixture_rows(tables)
+        return if tables.empty?
+
+        connection = ActiveRecord::Base.connection
+        statements = tables.filter_map { |table| delete_fixture_sql(connection, table) }
+        return if statements.empty?
+
+        connection.transaction(requires_new: true) do
+          connection.disable_referential_integrity do
+            statements.each { |sql| connection.delete(sql, "Rewindly fixture cleanup") }
+          end
+        end
+      end
+
+      def delete_fixture_sql(connection, table)
+        result = @baseline_rows.fetch(table)
+        return if result.rows.empty?
+
+        keys = @primary_keys.fetch(table)
+        positions = keys.map { |key| result.columns.index(key) }
+        values = quoted_rows(connection, result.rows.map { |row| row.values_at(*positions) })
+        columns = quote_columns(connection, keys).join(", ")
+        "DELETE FROM #{connection.quote_table_name(table)} WHERE (#{columns}) IN (#{values.join(', ')})"
+      end
+
       def execute_restore(connection, tables, statements, disable_checks:)
         if connection.adapter_name.downcase.match?(/postgres/)
           restore_postgresql(connection, tables, statements, disable_triggers: disable_checks)

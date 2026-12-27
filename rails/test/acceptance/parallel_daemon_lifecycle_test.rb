@@ -404,6 +404,11 @@ class MySQLParallelDaemonLifecycleAcceptanceTest < ParallelDaemonLifecycleAccept
     assert_empty stored_rows
   end
 
+  def test_trilogy_rspec_preloading
+    run_application("rspec", adapter: "trilogy", preload: true)
+    assert_equal [["original"]], stored_rows
+  end
+
   def test_restores_mysql_generated_columns
     ActiveRecord::Base.establish_connection(
       adapter: "trilogy", host: @database_host, port: @database_port, database: @database_names.first,

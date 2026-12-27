@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Support [fixture preloading](docs/fixtures.md) in rspec-rails. Consecutive
+  examples with the same fixtures share a load and restore changed or deleted
+  rows after each example.
+
 ## 0.1.0 - 2026-12-26
 
 The first release of `rewindly-rails` (0.1.0) integrates the

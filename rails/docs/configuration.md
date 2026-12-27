@@ -28,7 +28,7 @@ Rewindly::Rails.configure do |config|
   # Tables to exclude or cache
   config.except_tables = {}
 
-  # Load Minitest fixtures once per worker (default: false)
+  # Reuse Rails fixtures in Minitest and rspec-rails (default: false)
   config.preload_fixtures = true
 end
 ```

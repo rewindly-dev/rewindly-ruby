@@ -42,12 +42,13 @@ class SplitConnectionAcceptanceTest < Minitest::Test
     end
   end
 
-  def test_rspec_ignores_minitest_fixture_preloading
-    with_database do |config, _connection|
+  def test_plain_rspec_tracks_writes_with_preloading_enabled
+    with_database do |config, connection|
       env = suite_environment(config, *available_ports).merge("REWINDLY_SPLIT_PRELOAD" => "1")
       output, status = Open3.capture2e(env, RbConfig.ruby, "-Ilib", "test/fixtures/split_connection/default_rspec.rb")
       assert status.success?, output
       assert_includes output, "2 examples"
+      assert_empty connection.exec("SELECT * FROM partition_events").values
     end
   end
 
