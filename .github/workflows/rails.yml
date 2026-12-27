@@ -17,6 +17,9 @@ jobs:
       matrix:
         ruby-version: ["3.3", "3.4", "4.0"]
         rails-version: ["7.2", "8.0", "8.1"]
+        include:
+          - ruby-version: "4.1"
+            rails-version: "8.1"
     defaults:
       run:
         working-directory: rails
@@ -110,7 +113,17 @@ jobs:
           skip_install: true
 
   acceptance-postgres:
+    name: ${{ matrix.check-name }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Keep the existing required status check on main.
+          - ruby-version: "3.4"
+            check-name: acceptance-postgres
+          - ruby-version: "4.1"
+            check-name: acceptance-postgres (4.1)
     timeout-minutes: 20
     defaults:
       run:
@@ -166,7 +179,7 @@ jobs:
       - name: Set up Ruby and install/cache dependencies
         uses: ruby/setup-ruby@v1.353.0
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
           bundler: "4.1.1"
           working-directory: rails
           bundler-cache: true
@@ -195,7 +208,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rails-postgres-acceptance
+          name: rails-postgres-acceptance-ruby-${{ matrix.ruby-version }}
           path: rails/tmp/ci-acceptance
           if-no-files-found: warn
           retention-days: 7

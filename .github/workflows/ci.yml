@@ -60,7 +60,7 @@ jobs:
 
     strategy:
       matrix:
-        ruby-version: ["3.3", "3.4", "4.0"]
+        ruby-version: ["3.3", "3.4", "4.0", "4.1"]
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -72,7 +72,7 @@ jobs:
           bundler-cache: true
 
       - name: Install verified rewindlyd for SQLite
-        if: matrix.ruby-version == '4.0'
+        if: matrix.ruby-version == '4.0' || matrix.ruby-version == '4.1'
         run: |
           ruby script/core.rb x86_64-linux-gnu "$RUNNER_TEMP/rewindlyd"
           echo "REWINDLYD_PATH=$RUNNER_TEMP/rewindlyd" >> "$GITHUB_ENV"

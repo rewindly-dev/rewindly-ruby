@@ -27,7 +27,8 @@ ruby script/core.rb arm64-darwin tmp/rewindlyd
 REWINDLY_TEST_SQLITE=1 REWINDLYD_PATH="$PWD/tmp/rewindlyd" bundle exec rake test
 ```
 
-CI runs SQLite on Linux x86_64.
+CI runs the client suite on Ruby 3.3, 3.4, 4.0, and 4.1 on Linux x86_64.
+Ruby 4.0 and 4.1 also run the SQLite tests. Ruby 4.0 reports coverage.
 
 ## Building gems in GitHub Actions
 
