@@ -21,8 +21,8 @@ module Rewindly
         # - true: proxy bytes without tracking or cleanup
         # When enabled, use_transactional_tests validation is skipped
         @passthrough = false
-        # Load Active Record fixtures once per worker and restore only fixture
-        # rows affected by each test. Opt-in because this changes Minitest's
+        # Reuse Active Record fixtures within a worker and restore only fixture
+        # rows affected by each test. Opt-in because this changes Rails'
         # non-transactional fixture lifecycle.
         @preload_fixtures = false
       end

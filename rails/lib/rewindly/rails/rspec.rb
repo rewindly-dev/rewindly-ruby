@@ -53,6 +53,22 @@ module Rewindly
       end
     end
 
+    # Resolve fixtures before tracking starts. Let rspec-rails run its normal
+    # setup and teardown, substituting only the result of the database load.
+    module RSpecFixtures
+      def rewindly_preload_fixtures
+        paths = respond_to?(:fixture_paths) ? fixture_paths : [fixture_path]
+        key = [fixture_table_names.dup, paths.dup, fixture_class_names.dup]
+        @rewindly_fixtures = FixtureLifecycle.preload_rspec!(key) { load_fixtures(ActiveRecord::Base) }
+      end
+
+      private
+
+      def load_fixtures(config)
+        @rewindly_fixtures || super
+      end
+    end
+
     module RSpecLifecycle
       module_function
 
@@ -86,18 +102,17 @@ module Rewindly
         end
       end
 
-      def run_example(example)
-        if Rewindly::Rails.configuration.enabled? && Rewindly::Rails.session
-          test_started = false
-          begin
-            Rewindly::Rails.start_test(example.full_description)
-            test_started = true
-            example.run
-          ensure
-            Rewindly::Rails.end_test if test_started
-          end
-        else
+      def run_example(example, instance)
+        return example.run unless Rewindly::Rails.configuration.enabled? && Rewindly::Rails.session
+
+        preload = FixtureLifecycle.enabled?(instance.class) && instance.is_a?(ActiveRecord::TestFixtures)
+        instance.extend(RSpecFixtures).rewindly_preload_fixtures if preload
+        Rewindly::Rails.start_test(example.full_description)
+        begin
           example.run
+        ensure
+          result = Rewindly::Rails.end_test
+          FixtureLifecycle.restore!(FixtureLifecycle.restore_tables(result)) if preload
         end
       end
     end
@@ -129,6 +144,6 @@ RSpec.configure do |config|
   end
 
   config.around(:each) do |example|
-    lifecycle.run_example(example)
+    lifecycle.run_example(example, self)
   end
 end

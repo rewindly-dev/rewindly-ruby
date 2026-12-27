@@ -89,7 +89,7 @@ After each test, Rewindly **deletes all rows from every table the test
 modified** by default, including rows that existed before the test.
 Cleanup does not undo updates or restore deleted rows. To preserve seed
 rows by primary key, configure [seed data](docs/seed-data.md). To restore
-modified or deleted fixtures and cached seed rows in Minitest, use
+modified or deleted fixtures and cached seed rows in Minitest or RSpec, use
 [fixture preloading](docs/fixtures.md).
 
 To keep Rails' automatic test transactions for ordinary tests and use the
@@ -100,7 +100,7 @@ parallel proxy tests. Thread parallelization is unsupported.
 ## Documentation
 
 - [Configuration](docs/configuration.md) covers connection settings, custom schemas and manual control.
-- [Fixtures](docs/fixtures.md) explains how to preload and restore Minitest fixtures.
+- [Fixtures](docs/fixtures.md) explains how to preload and restore Rails fixtures.
 - [Parallel testing](docs/parallel-testing.md) sets up a database per worker.
 - [Seed data](docs/seed-data.md) preserves selected primary keys during cleanup.
 - [Selective testing](docs/selective-testing.md) covers annotations and the `rewindly-test` runner.

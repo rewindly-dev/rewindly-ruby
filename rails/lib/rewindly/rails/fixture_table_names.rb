@@ -5,6 +5,19 @@ module Rewindly
     module FixtureTableNames
       private
 
+      def fixture_table_names(fixtures)
+        names = fixtures.values.flat_map do |set|
+          set.rewindly_table_names || raise(ConfigurationError, "Missing table names for loaded fixtures")
+        end
+        names.map { |name| normalize_table(name) }.uniq.sort.freeze
+      end
+
+      def register_fixture_tables(tables)
+        @fixture_tables = tables
+        @baseline_tables = (cached_exception_tables | tables).sort.freeze
+        { except_tables: tables.to_h { |name| [name, { cached: true }] } }
+      end
+
       # Only a visible relation can be referenced without its schema. Resolve
       # aliases once per worker so other.items never maps to public.items.
       def table_aliases(connection)

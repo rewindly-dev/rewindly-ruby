@@ -63,7 +63,8 @@ module Rewindly
 
         transactional_enabled = case framework
                                 when :rspec
-                                  defined?(RSpec) && RSpec.configuration.use_transactional_fixtures
+                                  defined?(RSpec) && RSpec.configuration.respond_to?(:use_transactional_fixtures) &&
+                                  RSpec.configuration.use_transactional_fixtures
                                 when :minitest
                                   defined?(ActiveSupport::TestCase) && ActiveSupport::TestCase.use_transactional_tests
                                 else
@@ -90,8 +91,7 @@ module Rewindly
         return unless @session
         return if configuration.passthrough
 
-        # Minitest finishes deferred setup before tracking. RSpec has no
-        # fixture hook, even when both runners share the same configuration.
+        # Plain tests may have no fixture hook to finish deferred setup.
         setup_completed unless @setup_completed_session.equal?(@session)
         start_with_reconnect(test_name)
       end

@@ -32,17 +32,16 @@ module Rewindly
       class << self
         attr_reader :fixture_tables, :baseline_tables, :loaded_fixtures
 
-        def enabled?
+        def enabled?(test_case = nil)
           !Rewindly::Rails.configuration.direct_tests? &&
             Rewindly::Rails.configuration.preload_fixtures &&
             !Rewindly::Rails.configuration.passthrough &&
-            applicable?
+            applicable?(test_case)
         end
 
-        def applicable?
-          defined?(ActiveSupport::TestCase) &&
-            ActiveSupport::TestCase.respond_to?(:fixture_table_names) &&
-            defined?(ActiveRecord::FixtureSet)
+        def applicable?(test_case = nil)
+          test_case ||= ActiveSupport::TestCase if defined?(ActiveSupport::TestCase)
+          test_case.respond_to?(:fixture_table_names) && defined?(ActiveRecord::FixtureSet)
         end
 
         def defer_table_discovery!
@@ -70,12 +69,8 @@ module Rewindly
           enabled?
         end
 
-        def loaded?
-          !@loaded_fixtures.nil?
-        end
-
         def fixture_loaded!(fixtures)
-          options = @defer_table_discovery ? discover_fixture_tables(fixtures) : {}
+          options = @defer_table_discovery ? register_fixture_tables(fixture_table_names(fixtures)) : {}
           capture_baseline!
           Rewindly::Rails.setup_completed(**options)
           @loaded_fixtures = fixtures
@@ -118,6 +113,7 @@ module Rewindly
           @baseline_positions = nil
           @table_aliases = nil
           @loaded_fixtures = nil
+          @rspec_key = nil
           @baseline_rows = nil
           @baseline_upsert_sql = nil
           @primary_keys = nil

@@ -36,8 +36,10 @@ Tables untouched by tests, such as `schema_migrations` and
 - Tables must have a primary key (single or composite)
 - `setup` block must be called before tests run
 
-Caching records primary keys only. To restore changed or deleted Minitest
-fixture and cached seed rows, use [fixture preloading](fixtures.md).
+Caching records primary keys only. In Minitest and rspec-rails, enable
+[fixture preloading](fixtures.md) to restore updated or deleted fixtures
+and cached seed rows. Keep seed tables separate from fixture tables
+because Rails replaces the contents of tables it loads.
 See [restoration limits](fixtures.md#restoration-limits) for direct connections
 and generated IDs.
 

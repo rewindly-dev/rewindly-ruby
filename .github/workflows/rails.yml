@@ -55,6 +55,7 @@ jobs:
     env:
       RAILS_VERSION: "7.0"
       REWINDLY_RAILS_ACCEPTANCE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      REWINDLY_RAILS_ACCEPTANCE_PARALLEL: "1"
       REWINDLY_RAILS_ACCEPTANCE_SPLIT: "1"
       REWINDLYD_PATH: ${{ github.workspace }}/tmp/rewindlyd
       RUBYOPT: "-rlogger"
@@ -81,6 +82,10 @@ jobs:
       - run: ruby ../script/core.rb x86_64-linux-gnu "$REWINDLYD_PATH"
       - name: Exercise the Ruby client and both default Rails hooks
         run: bundle exec ruby -Itest -Ilib test/acceptance/split_connection_test.rb -n /default_/
+      - name: Exercise rspec-rails fixture loading and restoration
+        run: >-
+          bundle exec ruby -Itest -Ilib test/acceptance/parallel_daemon_lifecycle_test.rb
+          -n '/^ParallelDaemonLifecycleAcceptanceTest#test_.*rspec/'
 
   lint:
     runs-on: ubuntu-24.04
