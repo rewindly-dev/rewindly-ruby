@@ -78,8 +78,22 @@ end
 
 Run `bundle exec rspec`.
 
-By default every test uses the proxy with Rails transactions disabled.
-To keep ordinary tests transactional and proxy only tagged tests, use
+### How tests run
+
+By default, both Minitest and RSpec run every test through the Rewindly
+proxy. Rails no longer wraps each test in a transaction that it rolls back
+afterward. Transactions in your application code still commit and roll back
+as usual.
+
+After each test, Rewindly **deletes all rows from every table the test
+modified** by default, including rows that existed before the test.
+Cleanup does not undo updates or restore deleted rows. To preserve seed
+rows by primary key, configure [seed data](docs/seed-data.md). To restore
+modified or deleted fixtures and cached seed rows in Minitest, use
+[fixture preloading](docs/fixtures.md).
+
+To keep Rails' automatic test transactions for ordinary tests and use the
+proxy only for tagged tests, see
 [selective testing](docs/selective-testing.md). Use process workers for
 parallel proxy tests. Thread parallelization is unsupported.
 
