@@ -95,9 +95,11 @@ bundle exec rake test:acceptance_split
 CI checks the minimum Ruby 3.1 and Rails 7.0 combination with the Ruby
 client and the default Minitest and RSpec hooks against PostgreSQL.
 CI runs the unit suite on every combination of Ruby 3.3, 3.4, and 4.0
-with Rails 7.2, 8.0, and 8.1. RuboCop and database acceptance tests run in
-separate jobs. The acceptance job creates PostgreSQL 17 and MySQL 8.4 services and
-uses the [verified core release](../../docs/testing.md#testing-against-the-pinned-daemon).
+with Rails 7.2, 8.0, and 8.1, plus Ruby 4.1 with Rails 8.1.
+
+The acceptance suite runs on Rails 8.1 with Ruby 3.4 and 4.1. Each job
+creates its own PostgreSQL 17 and MySQL 8.4 services and uses the
+[verified core release](../../docs/testing.md#testing-against-the-pinned-daemon).
 Bundler uses the Ruby client from the parent directory of this checkout.
 
 `RAILS_VERSION=8.0`, for example, constrains both Active Record and Railties to

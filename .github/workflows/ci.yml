@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: ruby/setup-ruby@v1.348.0
+      - uses: ruby/setup-ruby@v1.353.0
         with:
           ruby-version: "4.0"
       - name: Build generic and platform client gems
@@ -60,19 +60,19 @@ jobs:
 
     strategy:
       matrix:
-        ruby-version: ["3.3", "3.4", "4.0"]
+        ruby-version: ["3.3", "3.4", "4.0", "4.1"]
 
     steps:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1.348.0
+        uses: ruby/setup-ruby@v1.353.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
 
       - name: Install verified rewindlyd for SQLite
-        if: matrix.ruby-version == '4.0'
+        if: matrix.ruby-version == '4.0' || matrix.ruby-version == '4.1'
         run: |
           ruby script/core.rb x86_64-linux-gnu "$RUNNER_TEMP/rewindlyd"
           echo "REWINDLYD_PATH=$RUNNER_TEMP/rewindlyd" >> "$GITHUB_ENV"
@@ -102,7 +102,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@v1.348.0
+        uses: ruby/setup-ruby@v1.353.0
         with:
           ruby-version: "3.4"
           bundler-cache: true
