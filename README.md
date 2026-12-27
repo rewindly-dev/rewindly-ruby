@@ -1,4 +1,4 @@
-# rewindly
+# rewindly-ruby
 
 [Rewindly](https://github.com/rewindly-dev/rewindly-core) cleans up database
 writes between tests, even when application code commits a transaction.
