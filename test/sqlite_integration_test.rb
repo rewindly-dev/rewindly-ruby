@@ -53,10 +53,32 @@ class SQLiteIntegrationTest < Minitest::Test
     assert_equal 'connected', @session.status[:state]
   end
 
+  def test_restoring_one_worker_preserves_the_other_file
+    path = File.join(@directory, 'worker.sqlite3')
+    worker = create_worker(path)
+    worker.start_test('second worker')
+    SQLite3::Database.new(path) { |db| db.execute('INSERT INTO events VALUES (2)') }
+    @session.with_test('first worker') do
+      @db.execute('DELETE FROM users')
+      assert_empty @db.execute('SELECT * FROM users')
+    end
+    assert_equal [[1, 'baseline']], @db.execute('SELECT * FROM users')
+    SQLite3::Database.new(path) { |db| assert_equal [[2]], db.execute('SELECT * FROM events') }
+    worker.end_test
+    SQLite3::Database.new(path) { |db| assert_empty db.execute('SELECT * FROM events') }
+  ensure
+    worker&.close
+  end
+
   def test_rollback_and_repeated_tests_preserve_baseline
     @session.with_test('next test') do
-      @db.execute_batch('BEGIN; DELETE FROM users; ROLLBACK;')
+      @db.execute_batch("BEGIN; INSERT INTO users(name) VALUES ('rollback');")
+      assert_equal 2, @db.get_first_value('SELECT COUNT(*) FROM users')
+      @db.execute('ROLLBACK')
       assert_equal [[1, 'baseline']], @db.execute('SELECT * FROM users')
+    end
+    assert_equal [[1, 'baseline']], @db.execute('SELECT * FROM users')
+    @session.with_test('delete') do
       @db.execute('DELETE FROM users')
     end
     assert_equal [[1, 'baseline']], @db.execute('SELECT * FROM users')
@@ -77,6 +99,15 @@ class SQLiteIntegrationTest < Minitest::Test
 
   def connect
     @db = SQLite3::Database.new(@database)
+  end
+
+  def create_worker(path)
+    # Each block closes the second file before setup or restoration.
+    SQLite3::Database.new(path) { |db| db.execute('CREATE TABLE events (id INTEGER PRIMARY KEY)') }
+    Rewindly::Session.new(
+      db_type: :sqlite, database: path, control_plane: @daemon.control_plane_url,
+      worker_id: 1, disconnect: -> {}, reconnect: -> {}
+    ).create.tap(&:setup_completed)
   end
 
   def disconnect

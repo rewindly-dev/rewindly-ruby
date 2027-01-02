@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added SQLite tests that verify rolled-back inserts leave the baseline
+  intact and restoring one worker's database preserves another worker's
+  committed changes.
+
 ## 0.1.0 - 2026-12-26
 
 The first release of the `rewindly` gem (0.1.0) provides a Ruby client for
