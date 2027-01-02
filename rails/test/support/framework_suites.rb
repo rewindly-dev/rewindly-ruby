@@ -2,7 +2,34 @@
 
 require "open3"
 
+module MinitestPreloadingSuites
+  def test_mixed_minitest_restores_fixtures
+    run_application("mixed", preload: true)
+    assert_equal [["original"]], stored_rows
+  end
+
+  def test_mixed_minitest_restores_each_workers_fixtures
+    run_application("mixed_parallel", database: database_prefix, preload: true)
+    @database_names.each { |database| assert_equal [["original"]], stored_rows(database) }
+  end
+
+  def test_plain_minitest_rejects_missing_fixture_support_before_writes
+    output, status = capture_application("plain", preload: true, omit_test_help: true)
+    refute status.success?, output
+    assert_includes output, "Rewindly::Rails::ConfigurationError"
+    assert_includes output, "rails/test_help"
+    assert_equal [["seed"]], stored_rows
+  end
+
+  def test_plain_minitest_restores_cached_seeds
+    run_application("plain", preload: true)
+    assert_equal [["seed"]], stored_rows
+  end
+end
+
 module FrameworkSuites
+  include MinitestPreloadingSuites
+
   def test_rails_parallelize_closes_both_worker_sessions
     run_application("parallel", database: database_prefix)
     workers = @database_names.each_index.map do |worker|
@@ -84,11 +111,13 @@ module FrameworkSuites
     assert_includes output, expected_summary(suite, mode)
   end
 
-  def capture_application(suite, database: @database_names.first, adapter: nil, preload: false, mode: "all")
+  def capture_application(suite, database: @database_names.first, adapter: nil, preload: false, mode: "all",
+                          omit_test_help: false)
     adapter ||= @db_type == :mysql ? "mysql2" : "postgresql"
     FileUtils.mkdir_p(File.join(@workdir, "config"))
     File.write(File.join(@workdir, "config", "database.yml"), "test: <%= ENV.fetch('TEST_DATABASE_JSON') %>\n")
     env = application_environment(adapter, database, preload).merge("REWINDLY_TEST_MODE" => mode)
+    env["OMIT_TEST_HELP"] = omit_test_help ? "1" : nil
     Open3.capture2e(env, RbConfig.ruby, "-Ilib", "test/fixtures/application/#{suite}.rb")
   end
 

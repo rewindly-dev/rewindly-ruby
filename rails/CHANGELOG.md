@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Plain `Minitest::Test` and `ActiveSupport::TestCase` tests can now run in
+  the same suite with [fixture preloading](docs/fixtures.md#minitest) enabled.
+  Rewindly also restores changes that plain tests make to preloaded fixtures.
 - rspec-rails now honors [`config.preload_fixtures = true`](docs/fixtures.md#rspec).
   Consecutive examples with the same fixture set load it once. After each
   example, Rewindly removes inserted rows and restores updated or deleted

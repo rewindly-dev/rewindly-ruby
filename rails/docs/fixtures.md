@@ -23,6 +23,23 @@ fixture rows are restored from the worker-local baseline after each test.
 The atomic end response reports UPDATE/DELETE/TRUNCATE/UPSERT tables separately,
 so INSERT-only fixture tables skip the baseline upsert.
 
+## Minitest
+
+Load `rails/test_help` before `rewindly/rails/minitest`. When preloading is
+enabled, Rewindly raises `ConfigurationError` before running a tracked test
+if Rails fixture support is unavailable, even in a plain Minitest suite.
+
+You can run plain `Minitest::Test` cases and `ActiveSupport::TestCase` cases
+in the same suite. Each worker loads Rails fixtures on its first Rails test.
+Plain tests that run earlier track writes and restore cached seeds without
+loading fixtures. Once fixtures are loaded, Rewindly also restores changes
+made to them by plain tests.
+
+A plain `Minitest::Test` run inside a tracked test on the same thread shares
+the outer session. Its setup and teardown run normally. Its database changes
+remain visible until the outer test finishes and performs cleanup. Nested
+`ActiveSupport::TestCase` runs do not share this behavior.
+
 ## RSpec
 
 Follow the [RSpec setup](../README.md#rspec) and declare fixtures normally.
@@ -77,12 +94,6 @@ table name such as
 Every fixture table must have a primary key. Rails reports the inserted tables,
 including join tables, during setup. Minitest evaluates fixture ERB once per
 worker. Avoid fixtures that rely on fresh values for every test.
-
-A plain `Minitest::Test` run inside a tracked test on the same thread shares
-the outer session. Its setup and teardown run normally. Its database changes
-remain visible until the outer test finishes and performs cleanup. Standalone
-plain Minitest tests still require `preload_fixtures = false`. Nested
-`ActiveSupport::TestCase` runs do not share this behavior.
 
 Set `REWINDLY_BENCH=1` to print each worker's fixture restoration count and
 total elapsed time when its session closes. Empty restores are excluded.

@@ -5,7 +5,31 @@ module Rewindly
     module FixtureDependencies
       private
 
+      def build_dependency_graphs(connection)
+        all_dependents = {}
+        mutating_dependents = {}
+        tracked_baseline_tables.each do |child|
+          connection.foreign_keys(child).each do |foreign_key|
+            parent = baseline_table_name(foreign_key.to_table)
+            (all_dependents[parent] ||= []) << child
+            (mutating_dependents[parent] ||= []) << child if foreign_key_mutates_dependent?(foreign_key)
+          end
+        end
+        [all_dependents, mutating_dependents]
+      end
+
+      def foreign_key_mutates_dependent?(foreign_key)
+        options = foreign_key.options
+        actions = [options[:on_delete], options[:on_update]].compact.map(&:to_sym)
+        # nil is the adapter's default NO ACTION. Explicit NO ACTION and
+        # RESTRICT also cannot mutate the dependent row. Unknown actions are
+        # retained so new adapters/actions fail closed.
+        actions.any? { |action| !%i[no_action restrict].include?(action) }
+      end
+
       def restoration_tables(touched_tables)
+        return [] if tracked_baseline_tables.empty?
+
         selected = dependent_closure(touched_tables)
         if @baseline_positions && selected.size < @baseline_positions.size
           return selected.keys.select { |table| @baseline_positions.key?(table) }

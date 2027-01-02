@@ -7,6 +7,16 @@ module Rewindly
         !@loaded_fixtures.nil?
       end
 
+      # Plain tests may run before the first Rails fixture load. Protect
+      # cached seeds without marking Rails fixtures as already loaded.
+      def prepare_plain_test!
+        return unless enabled?
+        return if loaded? || @dependent_tables
+
+        @baseline_tables ||= cached_exception_tables.freeze
+        capture_baseline! unless @baseline_tables.empty?
+      end
+
       def preload_rspec!(key, &)
         return @loaded_fixtures if loaded? && @rspec_key == key
 
@@ -104,28 +114,6 @@ module Rewindly
         return keys unless keys.empty?
 
         raise ConfigurationError, "preload_fixtures requires a primary key on #{table}"
-      end
-
-      def build_dependency_graphs(connection)
-        all_dependents = {}
-        mutating_dependents = {}
-        tracked_baseline_tables.each do |child|
-          connection.foreign_keys(child).each do |foreign_key|
-            parent = baseline_table_name(foreign_key.to_table)
-            (all_dependents[parent] ||= []) << child
-            (mutating_dependents[parent] ||= []) << child if foreign_key_mutates_dependent?(foreign_key)
-          end
-        end
-        [all_dependents, mutating_dependents]
-      end
-
-      def foreign_key_mutates_dependent?(foreign_key)
-        options = foreign_key.options
-        actions = [options[:on_delete], options[:on_update]].compact.map(&:to_sym)
-        # nil is the adapter's default NO ACTION. Explicit NO ACTION and
-        # RESTRICT also cannot mutate the dependent row. Unknown actions are
-        # retained so new adapters/actions fail closed.
-        actions.any? { |action| !%i[no_action restrict].include?(action) }
       end
     end
     private_constant :FixtureBaseline

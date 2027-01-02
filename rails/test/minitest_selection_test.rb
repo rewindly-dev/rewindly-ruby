@@ -138,12 +138,13 @@ class MinitestSelectionTest < Minitest::Test
     assert_tracking_order(result)
   end
 
-  def test_plain_minitest_fixture_preload_reports_unsupported_configuration
+  def test_plain_minitest_tracks_without_loading_fixtures
     result = run_suite("proxy", args: ["-n", "PlainSelectionTest#test_plain_tagged"], preload: true)
-    refute result[:status].success?
-    assert_includes result[:output], "disable preload_fixtures for plain Minitest tests"
-    assert_empty test_events(result)
-    assert_equal 0, event_count(result, "session")
+    assert result[:status].success?, result[:output]
+    assert_equal [%w[PlainSelectionTest test_plain_tagged]], test_events(result)
+    assert_empty fixture_events(result)
+    assert_equal 1, event_count(result, "start")
+    assert_tracking_order(result)
   end
 
   def test_nested_plain_test_shares_outer_tracking

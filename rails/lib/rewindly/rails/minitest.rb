@@ -59,7 +59,7 @@ module Rewindly
           return unless config.enabled? && Rewindly::Rails.session
           return if @rewindly_test_started
 
-          # Plain Minitest tests have no Rails fixture boundary to start tracking.
+          Rewindly::Rails::FixtureLifecycle.prepare_plain_test!
           rewindly_start_tracking
         ensure
           @rewindly_before_setup_active = false
@@ -97,13 +97,17 @@ module Rewindly
         Rewindly::Rails.reconnect_active_record
       end
 
+      def rewindly_validate_preloading(config)
+        return unless config.enabled? && config.preload_fixtures && !config.passthrough
+        return if Rewindly::Rails::FixtureLifecycle.applicable?
+
+        raise ConfigurationError,
+              "preload_fixtures requires Rails fixture support. Load rails/test_help before rewindly/rails/minitest."
+      end
+
       def rewindly_configure_isolation(config)
         Rewindly::Rails::MinitestSelection.validate_proxy_configuration!
-        if config.enabled? && config.preload_fixtures &&
-           !(defined?(ActiveSupport::TestCase) && is_a?(ActiveSupport::TestCase))
-          raise ConfigurationError,
-                "preload_fixtures requires ActiveSupport::TestCase; disable preload_fixtures for plain Minitest tests"
-        end
+        rewindly_validate_preloading(config)
         return unless config.proxy_tests? && !config.passthrough
 
         # Disable Rails isolation before fixture setup, including explicit
