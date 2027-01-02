@@ -71,6 +71,14 @@ module FrameworkSuites
     assert_equal [["original"]], stored_rows
   end
 
+  def test_rspec_cleans_committed_writes_after_a_body_failure
+    output, status = capture_application("rspec_body_failure")
+    assert_equal 1, status.exitstatus, output
+    assert_includes output, "intentional failure after commit"
+    assert_includes output, "2 examples, 1 failure"
+    assert_empty stored_rows
+  end
+
   def test_rspec_recovers_after_a_fixture_without_a_primary_key
     output, status = capture_application("rspec_failure", preload: true)
     assert_equal 1, status.exitstatus, output

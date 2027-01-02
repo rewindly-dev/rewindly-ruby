@@ -162,7 +162,7 @@ module WorkerProcesses
       session.start_test("worker #{worker}")
       query(client, "INSERT INTO #{TABLE} (payload) VALUES ('worker #{worker}')")
       FileUtils.touch(ready_path(worker))
-      wait_until("parent release") { File.exist?(release_path) }
+      wait_until("parent release") { File.exist?(release_path(worker)) }
 
       session.end_test
       query(client, "SELECT COUNT(*) AS count FROM #{TABLE}")
@@ -206,8 +206,65 @@ module WorkerProcesses
     File.join(@workdir, "worker-#{worker}.json")
   end
 
-  def release_path
-    File.join(@workdir, "release")
+  def release_path(worker)
+    File.join(@workdir, "release-#{worker}")
+  end
+end
+
+module SQLBoundaryTests
+  include WorkerSettings
+
+  def test_two_writers_share_cleanup
+    database_connection(@database_names.first) do |db|
+      query(db, "CREATE TABLE second_events (payload TEXT NOT NULL)")
+    end
+    with_ready_session do |session, first|
+      session.with_test("two writers") do
+        write_on_both_connections(session, first)
+        assert_equal [["first"]], stored_rows
+        assert_equal [["second"]], second_events
+      end
+      assert_empty stored_rows
+      assert_empty second_events
+    end
+  end
+
+  def test_rollback_alone_needs_no_restoration
+    with_ready_session do |session, client|
+      session.start_test("rollback only")
+      query(client, "BEGIN")
+      query(client, "INSERT INTO #{TABLE} (payload) VALUES ('rollback')")
+      assert_equal [["rollback"]], query(client, "SELECT payload FROM #{TABLE}")
+      query(client, "ROLLBACK")
+      assert_empty stored_rows
+      assert_equal({ restore_tables: [], restore_all_dependents: false }, session.end_test)
+      assert_empty stored_rows
+    end
+  end
+
+  private
+
+  def second_events
+    database_connection(@database_names.first) { |db| query(db, "SELECT payload FROM second_events") }
+  end
+
+  def with_ready_session
+    Rewindly::Rails.start
+    session = Rewindly::Rails.session
+    with_database_client(session) do |client|
+      query(client, "SELECT 1")
+      session.setup_completed
+      yield session, client
+    end
+  end
+
+  def write_on_both_connections(session, first)
+    query(first, "BEGIN")
+    query(first, "INSERT INTO #{TABLE} (payload) VALUES ('first')")
+    query(first, "COMMIT")
+    with_database_client(session) do |second|
+      query(second, "INSERT INTO second_events (payload) VALUES ('second')")
+    end
   end
 end
 
@@ -216,6 +273,7 @@ end
 class ParallelDaemonLifecycleAcceptanceTest < Minitest::Test
   include FrameworkSuites
   include PostgreSQLWorkerDatabase
+  include SQLBoundaryTests
   include WorkerProcesses
 
   DB_TYPE = :postgres
@@ -343,7 +401,13 @@ class ParallelDaemonLifecycleAcceptanceTest < Minitest::Test
   end
 
   def release_and_wait_for_workers
-    FileUtils.touch(release_path)
+    assert_equal [["worker 0"]], stored_rows(@database_names.first)
+    assert_equal [["worker 1"]], stored_rows(@database_names.last)
+    FileUtils.touch(release_path(0))
+    wait_until("first worker cleanup") { File.exist?(result_path(0)) }
+    assert_empty stored_rows(@database_names.first)
+    assert_equal [["worker 1"]], stored_rows(@database_names.last)
+    FileUtils.touch(release_path(1))
     statuses = @children.to_h { |pid| [pid, Process.wait2(pid).last] }
     @children.clear
 
