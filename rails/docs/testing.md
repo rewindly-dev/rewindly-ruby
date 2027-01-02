@@ -105,8 +105,8 @@ bundle exec rake test:acceptance_split
 ## CI and Dependency Versions
 
 CI checks the minimum Ruby 3.1 and Rails 7.0 combination with the Ruby
-client, the default Minitest and RSpec hooks, and rspec-rails fixture
-preloading and restoration against PostgreSQL.
+client, the default Minitest and RSpec hooks, and fixture preloading and
+restoration in both frameworks against PostgreSQL.
 CI runs the unit suite on every combination of Ruby 3.3, 3.4, and 4.0
 with Rails 7.2, 8.0, and 8.1, plus Ruby 4.1 with Rails 8.1.
 
