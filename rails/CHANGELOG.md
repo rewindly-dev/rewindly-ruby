@@ -9,6 +9,11 @@
   example, Rewindly removes inserted rows and restores updated or deleted
   fixture rows.
 
+### Fixed
+
+- Fixed a `NameError` when running Minitest with `preload_fixtures` enabled
+  on Rails 7.0 through 7.2.
+
 ## 0.1.0 - 2026-12-26
 
 The first release of `rewindly-rails` (0.1.0) integrates the

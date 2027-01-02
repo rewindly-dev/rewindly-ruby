@@ -201,24 +201,6 @@ class FixtureLifecycleTest < Minitest::Test
     refute Rewindly::Rails::FixtureLifecycle.instance_variable_get(:@restore_all_dependents)
   end
 
-  def test_fixture_hook_starts_tracking_after_initial_fixture_baseline
-    events = []
-    test_class = fixture_test_class(events)
-    lifecycle = Rewindly::Rails::FixtureLifecycle
-
-    lifecycle.stub(:enabled?, true) do
-      lifecycle.stub(:loaded?, false) do
-        lifecycle.stub(:fixture_loaded!, ->(_fixtures) { events << :baseline }) do
-          Rewindly::Rails.stub(:start_test, ->(_name) { events << :start_test }) do
-            test_class.new.send(:setup_fixtures)
-          end
-        end
-      end
-    end
-
-    assert_equal %i[fixtures baseline start_test], events
-  end
-
   private
 
   def loaded_join_tables(lifecycle)
@@ -244,6 +226,47 @@ class FixtureLifecycleTest < Minitest::Test
 
     connection
   end
+end
+
+class MinitestFixtureHookTest < Minitest::Test
+  include FixtureTestSupport
+
+  def test_fixture_hook_reuses_rows_but_runs_rails_setup_for_each_test
+    events = []
+    test_class = fixture_test_class(events)
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+    fixtures = { "accounts" => FixtureSet.new({ "accounts" => [] }) }
+
+    lifecycle.instance_variable_set(:@loaded_fixtures, fixtures)
+    test_case = test_class.new
+    lifecycle.stub(:enabled?, true) do
+      test_case.stub(:rewindly_start_tracking, nil) { test_case.send(:setup_fixtures) }
+    end
+
+    assert_same fixtures, test_case.instance_variable_get(:@loaded_fixtures)
+
+    assert_equal [:setup], events
+  end
+
+  def test_fixture_hook_starts_tracking_after_initial_fixture_baseline
+    events = []
+    test_class = fixture_test_class(events)
+    lifecycle = Rewindly::Rails::FixtureLifecycle
+
+    lifecycle.stub(:enabled?, true) do
+      lifecycle.stub(:loaded?, false) do
+        lifecycle.stub(:fixture_loaded!, ->(_fixtures) { events << :baseline }) do
+          Rewindly::Rails.stub(:start_test, ->(_name) { events << :start_test }) do
+            test_class.new.send(:setup_fixtures)
+          end
+        end
+      end
+    end
+
+    assert_equal %i[setup fixtures baseline start_test], events
+  end
+
+  private
 
   def fixture_test_class(events)
     base = Class.new do
@@ -252,15 +275,18 @@ class FixtureLifecycleTest < Minitest::Test
 
       private
 
-      def setup_fixtures(_config = ActiveRecord::Base)
+      def setup_fixtures(config = ActiveRecord::Base)
+        @events << :setup
+        @loaded_fixtures = load_fixtures(config)
+      end
+
+      def load_fixtures(_config)
         @events << :fixtures
-        @loaded_fixtures = { "accounts" => FixtureSet.new({ "accounts" => [] }) }
+        { "accounts" => FixtureSet.new({ "accounts" => [] }) }
       end
     end
 
-    Class.new(base) do
-      prepend Rewindly::Rails::FixtureLifecycle::TestFixtures
-    end
+    Class.new(base) { prepend Rewindly::Rails::FixtureLifecycle::TestFixtures }
   end
 end
 

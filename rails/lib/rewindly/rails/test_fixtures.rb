@@ -11,26 +11,19 @@ module Rewindly
         private
 
         def setup_fixtures(config = ActiveRecord::Base)
-          return super unless Rewindly::Rails::FixtureLifecycle.enabled?
+          super
+          return unless FixtureLifecycle.enabled?
 
-          if Rewindly::Rails::FixtureLifecycle.loaded?
-            @fixture_cache = {}
-            @loaded_fixtures = Rewindly::Rails::FixtureLifecycle.loaded_fixtures
-            setup_asynchronous_queries_session
-            instantiate_fixtures if use_instantiated_fixtures
-          else
-            super
-            Rewindly::Rails::FixtureLifecycle.fixture_loaded!(@loaded_fixtures)
-          end
-
+          FixtureLifecycle.fixture_loaded!(@loaded_fixtures) unless FixtureLifecycle.loaded?
           rewindly_start_tracking
         end
 
-        def teardown_fixtures
-          return super unless Rewindly::Rails::FixtureLifecycle.enabled?
+        # Let each Rails version manage its own setup and teardown, including
+        # asynchronous query sessions. Only reuse the database load.
+        def load_fixtures(config)
+          return super unless FixtureLifecycle.enabled? && FixtureLifecycle.loaded?
 
-          teardown_asynchronous_queries_session
-          ActiveRecord::Base.connection_handler.clear_active_connections!(:all)
+          FixtureLifecycle.loaded_fixtures
         end
       end
     end

@@ -39,7 +39,7 @@ module Rewindly
       end
 
       def build_fixture_sets(test_case)
-        fixture_paths = test_case.fixture_paths.map(&:to_s)
+        fixture_paths = test_case.respond_to?(:fixture_paths) ? test_case.fixture_paths : [test_case.fixture_path]
         fixture_path_glob = "{#{fixture_paths.join(',')}}"
         class_names = test_case.fixture_class_names.stringify_keys
 

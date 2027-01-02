@@ -7,7 +7,11 @@ require "rewindly/rails/minitest"
 ActiveSupport::TestCase.use_transactional_tests = Rewindly::Rails.transactional_tests?
 
 class CommittedTest < ActiveSupport::TestCase
-  self.fixture_paths = [__dir__]
+  if respond_to?(:fixture_paths=)
+    self.fixture_paths = [__dir__]
+  else
+    self.fixture_path = __dir__
+  end
   fixtures :rewindly_process_events if ENV["PRELOAD"] == "1"
 
   2.times do |index|
