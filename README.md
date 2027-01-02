@@ -17,6 +17,10 @@ for automatic Minitest and RSpec hooks.
   (ARM64 or x86_64). With the generic gem, set `REWINDLYD_PATH` or install
   `rewindlyd` on your `PATH`.
 
+CI targets MySQL 8.4 and 9.7 LTS, MySQL 26.10 Innovation, PostgreSQL
+15 through 19, and file-backed SQLite. SQL coverage follows upstream
+support, with the latest Innovation series replacing its predecessor.
+
 ## Installation
 
 Add the client and your driver to the Gemfile and run `bundle install`.

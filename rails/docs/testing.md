@@ -110,8 +110,9 @@ restoration in both frameworks against PostgreSQL.
 CI runs the unit suite on every combination of Ruby 3.3, 3.4, and 4.0
 with Rails 7.2, 8.0, and 8.1, plus Ruby 4.1 with Rails 8.1.
 
-The acceptance suite runs on Rails 8.1 with Ruby 3.4 and 4.1. Each job
-creates its own PostgreSQL 17 and MySQL 8.4 services and uses the
+The Rails 8.1 acceptance suite runs on Ruby 3.4 with MySQL 8.4 and
+PostgreSQL 17. Ruby 4.1 covers MySQL 8.4, 9.7 and 26.10 and PostgreSQL
+15 through 19. Each job creates disposable services and uses the
 [verified core release](../../docs/testing.md#testing-against-the-pinned-daemon).
 Bundler uses the Ruby client from the parent directory of this checkout.
 

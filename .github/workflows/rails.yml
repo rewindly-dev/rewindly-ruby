@@ -117,7 +117,7 @@ jobs:
           use_bundler: true
           skip_install: true
 
-  acceptance-postgres:
+  acceptance-matrix:
     name: ${{ matrix.check-name }}
     runs-on: ubuntu-24.04
     strategy:
@@ -127,15 +127,37 @@ jobs:
           # Keep the existing required status check on main.
           - ruby-version: "3.4"
             check-name: acceptance-postgres
+            mysql: "8.4"
+            postgres: "17"
+            postgres-digest: "@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
           - ruby-version: "4.1"
-            check-name: acceptance-postgres (4.1)
+            check-name: acceptance (4.1, MySQL 8.4, PostgreSQL 17)
+            mysql: "8.4"
+            postgres: "17"
+            postgres-digest: "@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
+          - mysql: "8.4"
+            postgres: "15"
+            ruby-version: "4.1"
+            check-name: acceptance (4.1, MySQL 8.4, PostgreSQL 15)
+          - mysql: "8.4"
+            postgres: "16"
+            ruby-version: "4.1"
+            check-name: acceptance (4.1, MySQL 8.4, PostgreSQL 16)
+          - mysql: "9.7"
+            postgres: "18"
+            ruby-version: "4.1"
+            check-name: acceptance (4.1, MySQL 9.7, PostgreSQL 18)
+          - mysql: "26.10"
+            postgres: "19"
+            ruby-version: "4.1"
+            check-name: acceptance (4.1, MySQL 26.10, PostgreSQL 19)
     timeout-minutes: 20
     defaults:
       run:
         working-directory: rails
     services:
       mysql:
-        image: mysql:8.4
+        image: mysql:${{ matrix.mysql }}
         env:
           MYSQL_ROOT_PASSWORD: rewindly_ci
           MYSQL_ROOT_HOST: "%"
@@ -148,7 +170,7 @@ jobs:
           --health-timeout=5s
           --health-retries=12
       postgres:
-        image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        image: postgres:${{ matrix.postgres }}${{ matrix.postgres-digest }}
         env:
           POSTGRES_USER: rewindly_ci
           POSTGRES_PASSWORD: rewindly_ci
@@ -213,7 +235,19 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rails-postgres-acceptance-ruby-${{ matrix.ruby-version }}
+          name: rails-acceptance-ruby-${{ matrix.ruby-version }}-pg-${{ matrix.postgres }}
           path: rails/tmp/ci-acceptance
           if-no-files-found: warn
           retention-days: 7
+
+  # Keep the required check stable across database matrix changes.
+  acceptance-postgres:
+    name: acceptance-postgres (4.1)
+    if: always()
+    needs: [acceptance-matrix]
+    runs-on: ubuntu-slim
+    permissions: {}
+    steps:
+      - name: Require every database job to succeed
+        run: |
+          test "${{ needs.acceptance-matrix.result }}" = success
