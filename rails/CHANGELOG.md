@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.1 - 2026-12-27
+## 0.1.1 - 2027-01-03
+
+### Added
+
+- Expanded Rails acceptance tests to MySQL 8.4, 9.7 and 26.10 and
+  PostgreSQL 15 through 19. Tests cover rollbacks, writes from separate
+  connections, worker isolation and cleanup after an RSpec example raises
+  an exception.
 
 ### Changed
 

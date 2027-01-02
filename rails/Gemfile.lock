@@ -6,7 +6,7 @@ PATH
 PATH
   remote: .
   specs:
-    rewindly-rails (0.1.0)
+    rewindly-rails (0.1.1)
       activerecord (>= 7.0)
       railties (>= 7.0)
       rewindly (~> 0.1)
